@@ -1,0 +1,35 @@
+namespace tranfusion_app
+
+test "keys that are held become a direction, and opposite ones cancel" {
+    let (input, camera) = (Input {}, Camera { yaw: 0.0 })
+    assert input.key(.Char(87), true)
+    let ahead = input.wish(camera)
+    assert ahead.z < -0.99 && ahead.x.abs() < 0.01
+    assert input.key(.Right, true)
+    let both = input.wish(camera)
+    assert (both.x * both.x + both.z * both.z - 1.0).abs() < 0.001
+    assert input.key(.Down, true)
+    assert input.wish(camera).z.abs() < 0.001
+    for k in [bgpu_window.Key.Char(87), .Right, .Down] { assert input.key(k, false) }
+    let none = input.wish(camera)
+    assert none.x == 0.0 && none.z == 0.0
+    assert !input.key(.Char(80), true)
+}
+
+test "a short press of space still jumps" {
+    let input = Input {}
+    assert input.key(.Space, true) && input.key(.Space, false)
+    assert input.wish(Camera {}).jumps
+}
+
+test "the mouse turns the camera only while its button is held" {
+    let (input, camera) = (Input {}, Camera {})
+    let yaw = camera.yaw
+    input.move_mouse(mut camera, 10.0, 10.0, 720)
+    input.move_mouse(mut camera, 60.0, 10.0, 720)
+    assert camera.yaw == yaw
+    input.orbits = true
+    input.move_mouse(mut camera, 110.0, 10.0, 720)
+    assert camera.yaw < yaw
+    assert (camera.eye().sub(camera.target).length() - camera.distance).abs() < 0.001
+}

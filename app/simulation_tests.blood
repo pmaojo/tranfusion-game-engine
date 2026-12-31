@@ -1,0 +1,42 @@
+namespace tranfusion_app
+
+test "the ball lands on the lintel and nothing goes through the platform" {
+    let s = Simulation.new(laboratory())?
+    for _ in 0..360 { s.step(Wish {})? }
+    assert s.now[1].at.y < 4.0
+    for i in 1..s.things.len() {
+        let p = s.now[i].at
+        let is_over = p.x.abs() < 5.0 && p.z.abs() < 4.0
+        assert !is_over || p.y > 0.0
+    }
+}
+
+test "the hero goes where it is told" {
+    let s = Simulation.new(laboratory())?
+    for _ in 0..30 { s.step(Wish { x: -1.0 })? }
+    assert s.now[HERO].at.x < 2.0
+}
+
+test "the hero jumps from the ground, and not in the air" {
+    let s = Simulation.new(laboratory())?
+    for _ in 0..30 { s.step(Wish {})? }
+    let ground = s.now[HERO].at.y
+    let top = ground
+    // Space is held all the time.
+    for _ in 0..40 {
+        s.step(Wish { jumps: true })?
+        top = std.num.max(top, s.now[HERO].at.y)
+    }
+    assert top > ground + 1.0
+    assert top < ground + 2.0
+}
+
+test "the same time in other pieces gives the same world" {
+    let a = Simulation.new(laboratory())?
+    let b = Simulation.new(laboratory())?
+    let (steps_a, steps_b): (u64, u64) = (0, 0)
+    for _ in 0..60 { steps_a += a.advance(STEP, Wish {})? }
+    for _ in 0..400 { if steps_b < steps_a { steps_b += b.advance(0.007, Wish {})? } }
+    assert steps_a == steps_b
+    for i in 0..a.things.len() { assert a.now[i].at == b.now[i].at }
+}

@@ -1,4 +1,4 @@
-/// bbox3d: a 3D physics engine in Blood, reworked from Box3D.
+/// bbox3d, a 3D physics engine in Blood reworked from Box3D, and Tranfusion, the native app that uses it with bgpu.
 Workspace {
-    members: ["pkg/*"]
+    members: ["pkg/*", "app", "vendor/bgpu/pkg/*"]
 }

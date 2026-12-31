@@ -1,6 +1,25 @@
-## [Tranfusion Engine 0.1 · Editor 3D](editor/README.md)
+## Tranfusion Engine
 
-Este fork incluye un editor de escenas con simulación nativa de bbox3d. Consulta la [guía de arranque](editor/README.md).
+Motor de juegos 3D nativo, escrito en Blood: la física es de bbox3d y el dibujo de [bgpu](https://github.com/Joseluk/bgpu). Sin Node ni navegador.
+Para compilar y abrir la ventana, consulta la [guía de la app](app/README.md). El [editor web](editor/README.md) anterior queda como referencia.
+
+### Roadmap
+
+El primer juego que se migra es Budopath (Budo Quest), hoy en Godot. El port se escribe en Blood en este repositorio, y la versión de Godot
+sigue siendo la jugable hasta que esta la iguale.
+
+- [x] **1. Ventana nativa:** la escena con física en vivo, sombras, cámara y teclado.
+- [ ] **2. Dos luchadores:** carga de GLB, esqueletos y posturas de Kenji y Ren sobre el tatami.
+- [ ] **3. Una técnica completa:** un golpe con su parada, comparado hueso a hueso con Godot.
+- [ ] **4. Combate jugable:** reglas, rival, proyecciones y caídas.
+- [ ] **5. Grafos y editor nativos:** personajes que se mueven, saltan y reaccionan a colisiones sin escribir código, y el grafo de movimientos de Budopath.
+- [ ] **6. El resto del juego:** dojo, aprendizaje, menús y sonido.
+
+**Animación.** Las técnicas salen de las palabras del DSL y del grafo, sin clips grabados, y son lo más físicas posible: músculos, equilibrio y
+contactos sobre bbox3d. La base portada se compara con Godot. Lo que pase a ser físico se mide por su resultado: apoyos, contactos, límites
+articulares y caída.
+
+## bbox3d
 
 <p align="center">
   <img src="assets/cover.svg" width="830" alt="bbox3d: boxes in a pile, with blood">

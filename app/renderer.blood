@@ -1,0 +1,238 @@
+/// Draws the things: first what the sun sees, for the shadows, and then what the camera does.
+namespace tranfusion_app
+
+bundle Draw = { bgpu.Gpu, std.Log }
+
+@derive(Copy) struct Target { width: u32, height: u32, format: bgpu_types.TextureFormat }
+
+/// A thing as it is this time.
+@derive(Copy) struct Instance { place: Mat4, color: u32 }
+impl bgpu.Plain for Instance {
+    fn push_to(x: Instance, mut out: Vec<u8>) {
+        x.place.push_to(mut out)
+        for shift in [16u32, 8, 0] { from_srgb((x.color >> shift) & 0xff).push_to(mut out) }
+        1.0f32.push_to(mut out)
+    }
+}
+
+priv const INSTANCE_SIZE: u64 = 80
+priv const MOST_THINGS: u64 = 256
+priv const GLOBALS_SIZE: u64 = 160
+priv const SAMPLES: u32 = 4
+priv const SHADOW_SIZE: u32 = 2048
+priv const SUN: Vec3 = Vec3 { x: 5.0, y: 11.0, z: 6.0 }
+
+priv fn from_srgb(byte: u32) -> f32 {
+    let x = byte.to_f32() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) }
+}
+
+@derive(Copy) priv struct Shape { corners: bgpu.Buffer, indices: bgpu.Buffer, count: u64 }
+
+priv fn upload(d: bgpu.Device, m: Mesh) -> Shape needs { Draw } {
+    Shape {
+        corners: d.create_buffer_init(label: "corners", contents: bgpu.bytes_of(m.corners), usage: bgpu_types.BufferUsages.VERTEX),
+        indices: d.create_buffer_init(label: "indices", contents: bgpu.bytes_of(m.indices), usage: bgpu_types.BufferUsages.INDEX),
+        count: m.indices.len(),
+    }
+}
+
+struct Renderer {
+    priv target: Target
+    priv box: Shape
+    priv ball: Shape
+    priv globals: bgpu.Buffer
+    priv instances: bgpu.Buffer
+    priv sun_view: bgpu.TextureView
+    priv sun_group: bgpu.BindGroup
+    priv group: bgpu.BindGroup
+    priv sun_pipeline: bgpu.RenderPipeline
+    priv pipeline: bgpu.RenderPipeline
+    priv grid: bgpu.RenderPipeline
+    priv color: bgpu.TextureView
+    priv depth: bgpu.TextureView
+}
+
+priv fn screen_view(d: bgpu.Device, t: Target, format: bgpu_types.TextureFormat) -> bgpu.TextureView needs { Draw } {
+    let texture = d.create_texture(size: .{ width: t.width, height: t.height }, format: format, sample_count: SAMPLES, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let out = d.create_view(texture)
+    d.drop(texture)
+    out
+}
+
+fn Renderer.new(t: Target, d: bgpu.Device) -> Renderer needs { Draw } {
+    let (seen_by_vertex, seen_by_fragment) = (bgpu_types.ShaderStages.VERTEX, bgpu_types.ShaderStages.FRAGMENT)
+    let globals = d.create_buffer(label: "globals", size: GLOBALS_SIZE, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let instances = d.create_buffer(label: "instances", size: INSTANCE_SIZE * MOST_THINGS, usage: bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.COPY_DST)
+    let shadow = d.create_texture(
+        label: "shadow", size: .{ width: SHADOW_SIZE, height: SHADOW_SIZE }, format: .Depth32Float,
+        usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING,
+    )
+    let sun_view = d.create_view(shadow)
+    let sampler = d.create_sampler(label: "shadow", mag_filter: .Linear, min_filter: .Linear, compare: .Some(.LessEqual))
+
+    let uniform: bgpu_types.BindingType = .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .Some(GLOBALS_SIZE) }
+    let sun_layout = d.create_bind_group_layout(entries: [.{ binding: 0, visibility: seen_by_vertex, ty: uniform }])
+    let layout = d.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: seen_by_vertex | seen_by_fragment, ty: uniform },
+        .{ binding: 1, visibility: seen_by_fragment, ty: .Texture { sample_type: .Depth, view_dimension: .D2, multisampled: false } },
+        .{ binding: 2, visibility: seen_by_fragment, ty: .Sampler(.Comparison) },
+    ])
+    let module = d.create_shader_module(label: "scene", source: .Wgsl(SCENE_SHADER))
+    let corner = bgpu.vertex_attributes([(0, .Float32x3), (1, .Float32x3)])
+    let instance = bgpu.vertex_attributes([(2, .Float32x4), (3, .Float32x4), (4, .Float32x4), (5, .Float32x4), (6, .Float32x4)])
+    let of_corner = bgpu_core.VertexBufferLayout { array_stride: 24, attributes: corner }
+    let of_instance = bgpu_core.VertexBufferLayout { array_stride: INSTANCE_SIZE, step_mode: .Instance, attributes: instance }
+    let main_layout = d.create_pipeline_layout(label: "main", bind_group_layouts: [.Some(layout)])
+    let less: Option<bgpu_types.CompareFunction> = .Some(.Less)
+    Renderer {
+        target: t,
+        box: upload(d, box_mesh()),
+        ball: upload(d, ball_mesh()),
+        globals,
+        instances,
+        sun_view,
+        sun_group: d.create_bind_group(layout: sun_layout, entries: [.{ binding: 0, resource: globals.as_entire_binding() }]),
+        group: d.create_bind_group(layout: layout, entries: [
+            .{ binding: 0, resource: globals.as_entire_binding() },
+            .{ binding: 1, resource: .TextureView(sun_view) },
+            .{ binding: 2, resource: .Sampler(sampler) },
+        ]),
+        sun_pipeline: d.create_render_pipeline(
+            label: "sun", layout: .Some(d.create_pipeline_layout(label: "sun", bind_group_layouts: [.Some(sun_layout)])),
+            vertex: .{ module: module, entry_point: "from_sun", buffers: [.Some(of_corner), .Some(of_instance)] },
+            primitive: .{ cull_mode: .Some(.Back) },
+            depth_stencil: .Some(.{ format: .Depth32Float, depth_write_enabled: .Some(true), depth_compare: less, bias: .{ constant: 2, slope_scale: 2.0 } }),
+        ),
+        pipeline: d.create_render_pipeline(
+            label: "things", layout: .Some(main_layout),
+            vertex: .{ module: module, entry_point: "from_camera", buffers: [.Some(of_corner), .Some(of_instance)] },
+            fragment: .Some(.{ module: module, entry_point: "lit", targets: [.Some(.{ format: t.format })] }),
+            primitive: .{ cull_mode: .Some(.Back) },
+            depth_stencil: .Some(.{ format: .Depth32Float, depth_write_enabled: .Some(true), depth_compare: less }),
+            multisample: .{ count: SAMPLES },
+        ),
+        grid: d.create_render_pipeline(
+            label: "grid", layout: .Some(main_layout),
+            vertex: .{ module: module, entry_point: "grid_corner" },
+            fragment: .Some(.{ module: module, entry_point: "grid_line", targets: [.Some(.{ format: t.format, blend: .Some(bgpu_types.BlendState.ALPHA_BLENDING) })] }),
+            depth_stencil: .Some(.{ format: .Depth32Float, depth_write_enabled: .Some(false), depth_compare: less }),
+            multisample: .{ count: SAMPLES },
+        ),
+        color: screen_view(d, t, t.format),
+        depth: screen_view(d, t, .Depth32Float),
+    }
+}
+
+fn Renderer.resize(mut r: Renderer, t: Target, d: bgpu.Device) needs { Draw } {
+    d.drop(r.color)
+    d.drop(r.depth)
+    r.target = t
+    r.color = screen_view(d, t, t.format)
+    r.depth = screen_view(d, t, .Depth32Float)
+}
+
+priv fn Renderer.draw_things(r: Renderer, mut pass: bgpu.RenderPass, boxes: u64, balls: u64) {
+    pass.set_vertex_buffer(1, r.instances)
+    for (shape, first, last) in [(r.box, 0u64, boxes), (r.ball, boxes, boxes + balls)] {
+        if first == last { continue }
+        pass.set_vertex_buffer(0, shape.corners)
+        pass.set_index_buffer(shape.indices, .Uint16)
+        pass.draw_indexed(0..shape.count, 0, first..last)
+    }
+}
+
+/// `boxes` and `balls` are no more than 256 together.
+fn Renderer.render(r: Renderer, to: bgpu.TextureView, d: bgpu.Device, camera: Camera, boxes: [Instance], balls: [Instance]) needs { Draw } {
+    let aspect = r.target.width.to_f32() / r.target.height.to_f32()
+    let sun = orthographic(11.0, 0.5, 40.0).mul(look_at(SUN.normalize().scale(20.0), vec3(0.0, 0.0, 0.0)))
+    let globals = bgpu.bytes_of([camera.matrix(aspect), sun])
+    let (eye, light) = (camera.eye(), SUN.normalize())
+    for x in [eye.x, eye.y, eye.z, 1.0, light.x, light.y, light.z, 0.0] { x.push_to(mut globals) }
+    d.write_buffer(r.globals, 0, globals)
+    let data = bgpu.bytes_of(boxes)
+    for x in balls { x.push_to(mut data) }
+    if !data.is_empty() { d.write_buffer(r.instances, 0, data) }
+
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_render_pass(color_attachments: [], depth_stencil_attachment: .Some(.{ view: r.sun_view, depth_ops: .Some(.{ load: .Clear(1.0) }) }))
+    pass.set_pipeline(r.sun_pipeline)
+    pass.set_bind_group(0, r.sun_group)
+    r.draw_things(mut pass, boxes.len(), balls.len())
+    pass.end(mut encoder)
+
+    let pass = encoder.begin_render_pass(
+        color_attachments: [.Some(.{ view: r.color, resolve_target: .Some(to), ops: .{ load: .Clear(.{ r: 0.0296, g: 0.0437, b: 0.0704, a: 1.0 }), store: .Discard } })],
+        depth_stencil_attachment: .Some(.{ view: r.depth, depth_ops: .Some(.{ load: .Clear(1.0), store: .Discard }) }),
+    )
+    pass.set_bind_group(0, r.group)
+    pass.set_pipeline(r.pipeline)
+    r.draw_things(mut pass, boxes.len(), balls.len())
+    pass.set_pipeline(r.grid)
+    pass.draw(0..6)
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const SCENE_SHADER: str = "
+struct Globals { camera: mat4x4<f32>, sun: mat4x4<f32>, eye: vec4<f32>, light: vec4<f32> }
+@group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(1) var shadow_map: texture_depth_2d;
+@group(0) @binding(2) var shadow_sampler: sampler_comparison;
+
+struct Corner {
+    @location(0) at: vec3<f32>, @location(1) normal: vec3<f32>,
+    @location(2) x: vec4<f32>, @location(3) y: vec4<f32>, @location(4) z: vec4<f32>, @location(5) place: vec4<f32>,
+    @location(6) color: vec4<f32>,
+}
+struct Point { @builtin(position) clip: vec4<f32>, @location(0) at: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32> }
+
+fn placed(c: Corner) -> vec4<f32> { return mat4x4<f32>(c.x, c.y, c.z, c.place) * vec4(c.at, 1.0); }
+
+@vertex fn from_sun(c: Corner) -> @builtin(position) vec4<f32> { return g.sun * placed(c); }
+
+@vertex fn from_camera(c: Corner) -> Point {
+    let at = placed(c);
+    // Each axis was stretched by its length, and a normal goes the other way.
+    let normal = c.x.xyz * c.normal.x / dot(c.x, c.x) + c.y.xyz * c.normal.y / dot(c.y, c.y) + c.z.xyz * c.normal.z / dot(c.z, c.z);
+    return Point(g.camera * at, at.xyz, normal, c.color.rgb);
+}
+
+fn in_sun(at: vec3<f32>, normal: vec3<f32>) -> f32 {
+    let p = g.sun * vec4(at + normal * 0.02, 1.0);
+    let uv = p.xy * vec2(0.5, -0.5) + 0.5;
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) { sum += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2(f32(x), f32(y)) / 2048.0, p.z); }
+    }
+    let is_inside = all(uv > vec2(0.0)) && all(uv < vec2(1.0));
+    return select(1.0, sum / 9.0, is_inside);
+}
+
+@fragment fn lit(p: Point) -> @location(0) vec4<f32> {
+    let n = normalize(p.normal);
+    let to_eye = normalize(g.eye.xyz - p.at);
+    let facing = max(dot(n, g.light.xyz), 0.0);
+    let shine = pow(max(dot(n, normalize(to_eye + g.light.xyz)), 0.0), 48.0) * 0.16;
+    let sun = in_sun(p.at, n) * step(0.0001, facing);
+    let sky = mix(vec3(0.40, 0.42, 0.50), vec3(0.78, 0.88, 1.0), n.y * 0.5 + 0.5) * 0.56;
+    return vec4(p.color * (sky + vec3(1.0, 0.88, 0.73) * 0.80 * facing * sun) + shine * sun, 1.0);
+}
+
+struct Ground { @builtin(position) clip: vec4<f32>, @location(0) at: vec2<f32> }
+
+@vertex fn grid_corner(@builtin(vertex_index) i: u32) -> Ground {
+    var corners = array<vec2<f32>, 6>(vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(1.0, -1.0), vec2(-1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));
+    let at = corners[i] * 50.0;
+    return Ground(g.camera * vec4(at.x, -0.02, at.y, 1.0), at);
+}
+
+@fragment fn grid_line(p: Ground) -> @location(0) vec4<f32> {
+    let width = max(fwidth(p.at), vec2(0.0001));
+    let away = abs(fract(p.at - 0.5) - 0.5) / width;
+    let line = 1.0 - min(min(away.x, away.y), 1.0);
+    // Where the lines are closer than pixels they would only flicker.
+    let fade = 1.0 - smoothstep(0.15, 0.6, max(width.x, width.y));
+    return vec4(0.20, 0.28, 0.39, line * fade * 0.45);
+}
+"

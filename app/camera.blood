@@ -1,0 +1,46 @@
+/// A camera that goes around a point.
+namespace tranfusion_app
+
+@derive(Copy) struct Camera { target: Vec3 = Vec3 { x: 0.0, y: 1.35, z: 0.0 }, yaw: f32 = 0.6055, pitch: f32 = 0.3986, distance: f32 = 17.13 }
+
+fn Camera.eye(c: Camera) -> Vec3 {
+    let (sy, cy) = c.yaw.sin_cos()
+    let (sp, cp) = c.pitch.sin_cos()
+    c.target.add(vec3(sy * cp, sp, cy * cp).scale(c.distance))
+}
+
+fn Camera.matrix(c: Camera, aspect_ratio: f32) -> Mat4 { perspective(42.0 * PI / 180.0, aspect_ratio, 0.05, 500.0).mul(look_at(c.eye(), c.target)) }
+
+/// By how far the mouse went, in pixels.
+fn Camera.orbit(mut c: Camera, dx: f32, dy: f32) {
+    c.yaw -= dx * 0.005
+    c.pitch = std.num.clamp(c.pitch + dy * 0.005, -1.5f32, 1.5f32)
+}
+
+/// Moves what it looks at with the mouse, on a window that is `height` tall.
+fn Camera.pan(mut c: Camera, dx: f32, dy: f32, height: f32) {
+    let f = c.target.sub(c.eye()).normalize()
+    let right = f.cross(UP).normalize()
+    let k = 2.0 * c.distance * 0.3839 / height
+    c.target = c.target.add(right.scale(-dx * k)).add(right.cross(f).scale(dy * k))
+}
+
+fn Camera.zoom(mut c: Camera, lines: f32) { c.distance = std.num.clamp(c.distance * (1.0 - std.num.clamp(lines, -4.0f32, 4.0f32) * 0.08), 2.0f32, 200.0f32) }
+
+/// A direction on the ground, from what is right and forward for who looks.
+fn Camera.on_ground(c: Camera, right: f32, forward: f32) -> (f32, f32) {
+    let n = (right * right + forward * forward).sqrt()
+    if n == 0.0 { return (0.0, 0.0) }
+    let (s, k) = c.yaw.sin_cos()
+    ((right * k - forward * s) / n, (-right * s - forward * k) / n)
+}
+
+test "forward goes away from the camera" {
+    let c = Camera {}
+    let (x, z) = c.on_ground(0.0, 1.0)
+    let f = c.target.sub(c.eye())
+    assert x * f.x + z * f.z > 0.0
+    let (rx, rz) = c.on_ground(1.0, 0.0)
+    assert (rx * f.x + rz * f.z).abs() < 0.001
+    assert f.cross(UP).dot(vec3(rx, 0.0, rz)) > 0.0
+}

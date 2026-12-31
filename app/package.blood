@@ -1,0 +1,15 @@
+/// `tranfusion_app`: Tranfusion in a window of its own, drawn with bgpu and moved by bbox3d.
+Package {
+    name: "tranfusion_app"
+    src: "."
+    entry: "tranfusion_app.main"
+    deps: [
+        Dep { name: "bbox3d", caps: [.Scheduler] }
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Clock, .Scheduler]
+    ffi: Ffi {}
+}

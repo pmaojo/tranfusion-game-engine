@@ -1,0 +1,148 @@
+/// The window, and what the keyboard and the mouse do in it.
+namespace tranfusion_app
+
+/// The things of a form as they are to be drawn now.
+priv fn instances(s: Simulation, form: Form) -> Vec<Instance> {
+    let out: Vec<Instance> = []
+    for i in 0..s.things.len() {
+        let t = s.things[i]
+        if t.form != form { continue }
+        let p = s.pose(i)
+        out.push(Instance { place: placing(t.size, p.turn, p.at), color: t.color })
+    }
+    out
+}
+
+priv fn draw(r: Renderer, to: bgpu.TextureView, d: bgpu.Device, camera: Camera, s: Simulation) needs { Draw } { r.render(to, d, camera, instances(s, .Box), instances(s, .Ball)) }
+
+/// What is held down.
+@derive(Copy) struct Input {
+    priv left: bool = false
+    priv right: bool = false
+    priv up: bool = false
+    priv down: bool = false
+    /// Until a step takes it.
+    priv jumps: bool = false
+    priv orbits: bool = false
+    priv pans: bool = false
+    priv mouse: Option<(f32, f32)> = .None
+}
+
+/// Whether the key is one of those that move the hero.
+fn Input.key(mut i: Input, key: bgpu_window.Key, pressed: bool) -> bool {
+    match key {
+        .Left | .Char(65) => i.left = pressed,
+        .Right | .Char(68) => i.right = pressed,
+        .Up | .Char(87) => i.up = pressed,
+        .Down | .Char(83) => i.down = pressed,
+        .Space => if pressed { i.jumps = true },
+        _ => return false,
+    }
+    true
+}
+
+/// 1 for the first, -1 for the second, and 0 for none or both.
+priv fn either(a: bool, b: bool) -> f32 { if a == b { 0.0 } else if a { 1.0 } else { -1.0 } }
+
+fn Input.wish(i: Input, camera: Camera) -> Wish {
+    let (x, z) = camera.on_ground(either(i.right, i.left), either(i.up, i.down))
+    Wish { x, z, jumps: i.jumps }
+}
+
+fn Input.move_mouse(mut i: Input, mut camera: Camera, x: f32, y: f32, height: u32) {
+    if i.mouse is .Some(last) {
+        if i.orbits { camera.orbit(x - last.0, y - last.1) }
+        if i.pans { camera.pan(x - last.0, y - last.1, height.to_f32()) }
+    }
+    i.mouse = .Some((x, y))
+}
+
+fn play() needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clock } fails { bgpu.Error, bgpu_window.Error, bbox3d.WorldError } {
+    let window = bgpu_window.Window.open(title: "Tranfusion", width: 1280, height: 720)?
+    defer window.close()
+    let instance = bgpu.Instance.from_env(window.handle().display)
+    defer instance.close()
+    let surface = instance.create_surface(window.handle())?
+    defer surface.close()
+    let adapter = instance.request_adapter_from_env(.Some(surface))?
+    defer adapter.close()
+    let device = adapter.request_device(required_limits: bgpu_types.Limits.downlevel_defaults().using_resolution(adapter.limits()))?
+    defer device.close()
+
+    let (width, height) = window.size()
+    let .Some(config) = surface.get_default_config(adapter, width, height) else { fail bgpu_window.Error { message: "the GPU cannot show anything in the window" } }
+    let format = config.format.add_srgb_suffix()
+    config.view_formats = [format]
+    surface.configure(device, config)
+    let renderer = Renderer.new(Target { width: config.width, height: config.height, format }, device)
+    let simulation = Simulation.new(laboratory())?
+    let camera = Camera {}
+    let input = Input {}
+    let is_paused = false
+    let last = std.sys.Clock.now()
+    while window.is_open() {
+        while window.next_event() is .Some(e) {
+            match e {
+                .Resized { width, height } => {
+                    config.width = std.num.max(width, 1)
+                    config.height = std.num.max(height, 1)
+                    surface.configure(device, config)
+                    renderer.resize(Target { width: config.width, height: config.height, format }, device)
+                }
+                .Key { key, pressed } => {
+                    if input.key(key, pressed) || !pressed { continue }
+                    match key {
+                        .Escape => return,
+                        .Char(80) => is_paused = !is_paused,
+                        .Char(82) => simulation = Simulation.new(laboratory())?,
+                        .Char(72) => camera = Camera {},
+                        // One step at a time.
+                        .Char(78) => if is_paused { simulation.step(input.wish(camera))? },
+                        _ => (),
+                    }
+                }
+                .MouseButton { button, pressed } => match button {
+                    .Left => input.orbits = pressed,
+                    .Right | .Middle => input.pans = pressed,
+                },
+                .MouseMoved { x, y } => input.move_mouse(mut camera, x, y, config.height),
+                .Scrolled(lines) => camera.zoom(lines),
+                _ => (),
+            }
+        }
+        let now = std.sys.Clock.now()
+        let seconds = (now - last).to_f32() / 1000000000.0
+        last = now
+        if !is_paused && simulation.advance(seconds, input.wish(camera))? > 0 { input.jumps = false }
+
+        let frame = try { surface.get_current_texture(device)? } catch { why => {
+            if why is .Lost | .Validation { fail bgpu_window.Error { message: "there is no frame: $why" } }
+            if why is .Outdated { surface.configure(device, config) }
+            continue
+        } }
+        draw(renderer, device.create_view(frame.texture(), .{ format: .Some(format) }), device, camera, simulation)
+        frame.present(surface, device)
+    }
+}
+
+/// The scene after some steps, without a window.
+fn shot(steps: u64) -> Vec<u8> needs { Draw, std.sys.Env } fails { bgpu.Error, bbox3d.WorldError } {
+    let instance = bgpu.Instance.from_env()
+    defer instance.close()
+    let adapter = instance.request_adapter_from_env()?
+    defer adapter.close()
+    let device = adapter.request_device(required_limits: bgpu_types.Limits.downlevel_defaults())?
+    defer device.close()
+    let t = Target { width: 1280, height: 720, format: .Rgba8UnormSrgb }
+    let texture = device.create_texture(size: .{ width: t.width, height: t.height }, format: t.format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+    let simulation = Simulation.new(laboratory())?
+    for _ in 0..steps { simulation.step(Wish {})? }
+    draw(Renderer.new(t, device), device.create_view(texture), device, Camera {}, simulation)
+
+    let row = t.width * 4
+    let pixels = device.create_buffer(size: row.to_u64() * t.height.to_u64(), usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
+    let encoder = device.create_command_encoder()
+    encoder.copy_texture_to_buffer(.{ texture: texture }, .{ buffer: pixels, layout: .{ bytes_per_row: .Some(row) } }, texture.size())
+    let _ = device.submit([encoder.finish()])
+    device.read_buffer(pixels)?
+}

@@ -27,6 +27,8 @@ jobs:
       BLOOD_SHA256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Leave out the app, which needs bgpu
+        run: echo 'Workspace { members: ["pkg/*"] }' > workspace.blood
       - run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: blood test --release
 
@@ -35,6 +37,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Leave out the app, which needs bgpu
+        run: echo 'Workspace { members: ["pkg/*"] }' > workspace.blood
       - name: Install Blood
         run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: blood check
@@ -52,6 +56,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Leave out the app, which needs bgpu
+        run: echo 'Workspace { members: ["pkg/*"] }' > workspace.blood
       - name: Install Blood
         run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,6 +78,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Leave out the app, which needs bgpu
+        run: echo 'Workspace { members: ["pkg/*"] }' > workspace.blood
       - name: Install Blood
         run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: blood check

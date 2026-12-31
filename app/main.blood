@@ -1,0 +1,31 @@
+/// Tranfusion, as a native program:
+///
+/// - `tranfusion` opens the window.
+/// - `tranfusion shot out.rgba 90` writes the pixels of the scene after 90 steps, 1280 by 720 with 4 bytes each, without a window.
+namespace tranfusion_app
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, std.Log.Null } {
+        try {
+            if std.sys.Env.arg(0) is .Some(what) && what == "shot" {
+                let steps = std.num.parse_u64(std.sys.Env.arg(2) ?? "0")?
+                std.sys.Fs.write(std.sys.Env.arg(1) ?? "shot.rgba", shot(steps)?)?
+            } else { play()? }
+            0
+        } catch {
+            bgpu.Error { message, .. } => failed(message)
+            bgpu_window.Error { message } => failed(message)
+            std.sys.IoError { .. } => failed("the file could not be written")
+            std.Malformed { .. } => failed("the number of steps is not a number")
+            std.Overflow { .. } => failed("the number of steps is too large")
+            bbox3d.WorldError.InvalidInput => failed("the scene has numbers that the simulation cannot take")
+            bbox3d.WorldError.TooManyShapes => failed("the scene has too many shapes")
+            bbox3d.WorldError.StaleId | bbox3d.WorldError.NotStatic | bbox3d.WorldError.WrongJointType => failed("the simulation was asked for something it does not have")
+        }
+    } }
+}
+
+priv fn failed(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("tranfusion: $message")
+    1
+}

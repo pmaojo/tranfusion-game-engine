@@ -1,0 +1,86 @@
+/// The world as it moves: steps of a sixtieth of a second, however often it is drawn.
+namespace tranfusion_app
+
+const STEP: f32 = 0.016666668
+priv const HERO_SPEED: f32 = 5.0
+priv const HERO_PUSH: f32 = 18.0
+priv const JUMP_SPEED: f32 = 5.5
+
+@derive(Copy) struct Pose { at: Vec3, turn: Turn }
+
+/// What the person asks of the hero. `x` and `z` are a direction on the ground, of length 1 at most.
+@derive(Copy) struct Wish { x: f32 = 0.0, z: f32 = 0.0, jumps: bool = false }
+
+struct Simulation {
+    things: Vec<Thing>
+    priv world: bbox3d.World
+    priv bodies: Vec<bbox3d.BodyId>
+    /// After the step before, and after the last one.
+    priv before: Vec<Pose>
+    priv now: Vec<Pose>
+    /// Seconds that no step has covered yet.
+    priv left: f32 = 0.0
+}
+
+fn Simulation.new(move things: Vec<Thing>) -> Simulation fails { bbox3d.WorldError } {
+    let world = bbox3d.World.new(bbox3d.WorldDef {})?
+    let bodies: Vec<bbox3d.BodyId> = []
+    let poses: Vec<Pose> = []
+    for t in things {
+        let body = world.create_body(bbox3d.BodyDef { position: bbox3d.Pos.new(t.at.x, t.at.y, t.at.z), body_type: if t.moves { .Dynamic } else { .Static } })?
+        let shape = bbox3d.ShapeDef { density: 1.0 }
+        if t.form is .Ball {
+            let _ = world.create_sphere(body, shape, bbox3d.Sphere { radius: t.size.x * 0.5 })?
+        } else {
+            let _ = world.create_hull(body, shape, bbox3d.Hull.from_box(t.size.x * 0.5, t.size.y * 0.5, t.size.z * 0.5))?
+        }
+        bodies.push(body)
+        poses.push(Pose { at: t.at, turn: Turn {} })
+    }
+    Simulation { things: move things, world: move world, bodies: move bodies, before: poses.clone(), now: move poses }
+}
+
+/// Whether something holds the hero up.
+fn Simulation.hero_stands(s: Simulation) -> bool fails { bbox3d.WorldError } {
+    let v = s.world.body_linear_velocity(s.bodies[HERO])?
+    v.y.abs() < 0.5 && s.world.body_contacts(s.bodies[HERO])?.len() > 0
+}
+
+fn Simulation.step(mut s: Simulation, wish: Wish) fails { bbox3d.WorldError } {
+    let hero = s.bodies[HERO]
+    let jumps = wish.jumps && s.hero_stands()?
+    if wish.x != 0.0 || wish.z != 0.0 || jumps {
+        let v = s.world.body_linear_velocity(hero)?
+        // Towards the speed that is wished, and no faster than the push allows.
+        let (dx, dz) = (wish.x * HERO_SPEED - v.x, wish.z * HERO_SPEED - v.z)
+        let gap = (dx * dx + dz * dz).sqrt()
+        let most = HERO_PUSH * STEP
+        let k = if wish.x == 0.0 && wish.z == 0.0 { 0.0f32 } else if gap > most { most / gap } else { 1.0f32 }
+        s.world.set_linear_velocity(hero, bbox3d.Vec3 { x: v.x + dx * k, y: if jumps { JUMP_SPEED } else { v.y }, z: v.z + dz * k })?
+    }
+    s.world.step(STEP, 4)?
+    s.before = std.mem.replace(mut s.now, [])
+    for body in s.bodies {
+        let p = s.world.body_position(body)?
+        let q = s.world.body_rotation(body)?
+        s.now.push(Pose { at: vec3(p.x, p.y, p.z), turn: Turn { x: q.v.x, y: q.v.y, z: q.v.z, w: q.s } })
+    }
+}
+
+/// Takes the steps that fit in the time that went by, and says how many. After a long stop it goes on from there, instead of running to catch up.
+fn Simulation.advance(mut s: Simulation, seconds: f32, wish: Wish) -> u64 fails { bbox3d.WorldError } {
+    s.left += std.num.min(seconds, 0.1f32)
+    let steps: u64 = 0
+    while s.left >= STEP {
+        s.left -= STEP
+        s.step(Wish { jumps: wish.jumps && steps == 0, ..wish })?
+        steps += 1
+    }
+    steps
+}
+
+/// Where a thing is to be drawn: between the last two steps, by the time that is left.
+fn Simulation.pose(s: Simulation, i: u64) -> Pose {
+    let t = s.left / STEP
+    Pose { at: s.before[i].at.mix(s.now[i].at, t), turn: s.before[i].turn.mix(s.now[i].turn, t) }
+}

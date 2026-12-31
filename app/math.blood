@@ -1,0 +1,93 @@
+/// The vectors and matrices that drawing needs.
+namespace tranfusion_app
+
+const PI: f32 = 3.14159265358979
+
+@derive(Copy, Eq) struct Vec3 { x: f32, y: f32, z: f32 }
+const UP: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+
+fn vec3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x + b.x, a.y + b.y, a.z + b.z) }
+fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x - b.x, a.y - b.y, a.z - b.z) }
+fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 { vec3(a.y * b.z - b.y * a.z, a.z * b.x - b.z * a.x, a.x * b.y - b.x * a.y) }
+fn Vec3.scale(a: Vec3, k: f32) -> Vec3 { vec3(a.x * k, a.y * k, a.z * k) }
+fn Vec3.length(a: Vec3) -> f32 { a.dot(a).sqrt() }
+fn Vec3.normalize(a: Vec3) -> Vec3 { a.scale(1.0 / a.length()) }
+fn Vec3.mix(a: Vec3, b: Vec3, t: f32) -> Vec3 { a.add(b.sub(a).scale(t)) }
+
+/// By columns, as in a shader.
+@derive(Copy, Eq) struct Mat4 { cols: [[f32; 4]; 4] }
+impl bgpu.Plain for Mat4 {
+    fn push_to(m: Mat4, mut out: Vec<u8>) { for c in m.cols { for x in c { x.push_to(mut out) } } }
+}
+
+fn Mat4.transform(m: Mat4, v: [f32; 4]) -> [f32; 4] {
+    let out: [f32; 4] = [0.0; 4]
+    for i in 0..4 { out[i] = m.cols[0][i] * v[0] + m.cols[1][i] * v[1] + m.cols[2][i] * v[2] + m.cols[3][i] * v[3] }
+    out
+}
+fn Mat4.mul(a: Mat4, b: Mat4) -> Mat4 { Mat4 { cols: [a.transform(b.cols[0]), a.transform(b.cols[1]), a.transform(b.cols[2]), a.transform(b.cols[3])] } }
+
+/// For a depth between 0 and 1, looking towards -z.
+fn perspective(vertical_fov: f32, aspect_ratio: f32, near: f32, far: f32) -> Mat4 {
+    let (s, c) = (0.5 * vertical_fov).sin_cos()
+    let h = c / s
+    let range = 1.0 / (far - near)
+    Mat4 { cols: [[h / aspect_ratio, 0.0, 0.0, 0.0], [0.0, h, 0.0, 0.0], [0.0, 0.0, -far * range, -1.0], [0.0, 0.0, -near * far * range, 0.0]] }
+}
+
+/// The same for light that comes from far away. It sees `half` to each side.
+fn orthographic(half: f32, near: f32, far: f32) -> Mat4 {
+    let range = 1.0 / (far - near)
+    Mat4 { cols: [[1.0 / half, 0.0, 0.0, 0.0], [0.0, 1.0 / half, 0.0, 0.0], [0.0, 0.0, -range, 0.0], [0.0, 0.0, -near * range, 1.0]] }
+}
+
+fn look_at(eye: Vec3, center: Vec3) -> Mat4 {
+    let f = center.sub(eye).normalize()
+    let s = f.cross(UP).normalize()
+    let u = s.cross(f)
+    Mat4 { cols: [[s.x, u.x, -f.x, 0.0], [s.y, u.y, -f.y, 0.0], [s.z, u.z, -f.z, 0.0], [-eye.dot(s), -eye.dot(u), eye.dot(f), 1.0]] }
+}
+
+/// A turn, as a quaternion.
+@derive(Copy, Eq) struct Turn { x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0, w: f32 = 1.0 }
+
+/// First `b`, then `a`.
+fn Turn.mul(a: Turn, b: Turn) -> Turn {
+    Turn {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    }
+}
+
+fn Turn.apply(q: Turn, v: Vec3) -> Vec3 {
+    let u = vec3(q.x, q.y, q.z)
+    let t = u.cross(v).scale(2.0)
+    v.add(t.scale(q.w)).add(u.cross(t))
+}
+
+/// Between two turns that are close, by the short way.
+fn Turn.mix(a: Turn, b: Turn, t: f32) -> Turn {
+    let k = if a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0.0 { -t } else { t }
+    let r = 1.0 - t
+    let (x, y, z, w) = (a.x * r + b.x * k, a.y * r + b.y * k, a.z * r + b.z * k, a.w * r + b.w * k)
+    let n = 1.0 / (x * x + y * y + z * z + w * w).sqrt()
+    Turn { x: x * n, y: y * n, z: z * n, w: w * n }
+}
+
+/// Scales, then turns, then moves.
+fn placing(size: Vec3, v: Turn, at: Vec3) -> Mat4 {
+    let (x2, y2, z2) = (v.x + v.x, v.y + v.y, v.z + v.z)
+    let (xx, xy, xz) = (v.x * x2, v.x * y2, v.x * z2)
+    let (yy, yz, zz) = (v.y * y2, v.y * z2, v.z * z2)
+    let (wx, wy, wz) = (v.w * x2, v.w * y2, v.w * z2)
+    Mat4 { cols: [
+        [(1.0 - (yy + zz)) * size.x, (xy + wz) * size.x, (xz - wy) * size.x, 0.0],
+        [(xy - wz) * size.y, (1.0 - (xx + zz)) * size.y, (yz + wx) * size.y, 0.0],
+        [(xz + wy) * size.z, (yz - wx) * size.z, (1.0 - (xx + yy)) * size.z, 0.0],
+        [at.x, at.y, at.z, 1.0],
+    ] }
+}

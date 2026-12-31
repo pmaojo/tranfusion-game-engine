@@ -1,0 +1,25 @@
+/// What is in the world before it moves.
+namespace tranfusion_app
+
+@derive(Copy, Eq) enum Form { Box, Ball }
+
+/// `size` is the whole of it, in meters. A ball has the same in the three.
+@derive(Copy) struct Thing { at: Vec3, size: Vec3, color: u32, form: Form = .Box, moves: bool = true }
+
+/// The one that the keyboard moves.
+const HERO: u64 = 8
+
+/// The scene that the web editor starts with.
+fn laboratory() -> Vec<Thing> {
+    [
+        Thing { at: vec3(0.0, -0.25, 0.0), size: vec3(10.0, 0.5, 8.0), color: 0x677993, moves: false },
+        Thing { at: vec3(0.0, 4.6, 0.0), size: vec3(1.65, 1.65, 1.65), color: 0xff713e, form: .Ball },
+        Thing { at: vec3(-1.45, 1.0, 0.0), size: vec3(1.2, 2.0, 1.55), color: 0x29c8af },
+        Thing { at: vec3(1.45, 1.0, 0.0), size: vec3(1.2, 2.0, 1.55), color: 0x29c8af },
+        Thing { at: vec3(0.0, 2.25, 0.0), size: vec3(4.4, 0.5, 1.55), color: 0xe1ebff },
+        Thing { at: vec3(-3.4, 0.6, 1.65), size: vec3(1.2, 1.2, 1.2), color: 0xff814c },
+        Thing { at: vec3(3.35, 0.65, -1.7), size: vec3(1.3, 1.3, 1.3), color: 0x99a9ff },
+        Thing { at: vec3(3.3, 2.0, -1.68), size: vec3(1.3, 1.3, 1.3), color: 0xc6cfff },
+        Thing { at: vec3(2.7, 0.55, 2.0), size: vec3(1.1, 1.1, 1.1), color: 0xffaf45, form: .Ball },
+    ]
+}
