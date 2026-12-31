@@ -7,9 +7,11 @@
 /// - `tranfusion learn 1 20` looks for a better way to stand, from the seed 1 and in 20 rounds.
 /// - `tranfusion compare gyaku-zuki` does a waza and tells how it is next to those of real karateka.
 /// - `tranfusion practise gyaku-zuki 1 12` looks for better numbers for it, from the seed 1 and in 12 rounds.
-/// - `tranfusion walk 3` does each way of moving 3 times and tells how it went.
+/// - `tranfusion walk 3` does each way of moving 3 times, after each of eight light pushes, and tells how it went.
+/// - `tranfusion stances` goes into each stance and back, and tells how it is held.
+/// - `tranfusion stroll 1 7` looks for better numbers to walk with, from the seed 1 and in 7 rounds.
 /// - `tranfusion shot out.rgba 90` writes the pixels of the scene after 90 steps, 1280 by 720 with 4 bytes each, without a window.
-///   `fall` or `laboratory` can follow.
+///   `dojo`, `fall` or `laboratory` can follow, and then a waza or a stance.
 namespace tranfusion_app
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {

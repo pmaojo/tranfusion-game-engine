@@ -83,18 +83,31 @@ Un movimiento se escribe como intención, no como una animación: qué parte va 
 ```
 
 Un pie puede ir `ahead` y `aside` unos metros, volver `to guard`, pasar al otro (`passes`) o girar sobre su bola (`pivots`). `face 180` gira la
-guardia, `face 90 switches` hace que el pie de atrás quede delante, y `stance zenkutsu` cambia la postura. Las medias vueltas son dos cuartos,
-un pie cada vez: girar los dos sobre el tatami a la vez los tira. Los tiempos son lo que se quiere: antes de levantar un pie, el luchador lleva el peso al otro y espera a
+guardia, `face 90 switches` hace que el pie de atrás quede delante, y `stance zenkutsu` cambia la postura. Las medias vueltas se hacen por
+partes, un pie cada vez: girar los dos a la vez sobre el tatami los tira. Los tiempos son lo que se quiere: antes de levantar un pie, el luchador lleva el peso al otro y espera a
 tenerlo ([walk.blood](walk.blood)). Las formas de las posturas están en [dachi.blood](dachi.blood).
 
-`./target/tranfusion-app walk 3 4` hace que cada uno repita tres veces los cuatro primeros y dice si se caen y cuánto se apartan de la guardia; con
-`walk 3 8`, también los giros. `./target/tranfusion-app stroll 1 7` practica los números del paso desde la semilla 1, en 7 rondas de unos 25 segundos.
+`./target/tranfusion-app walk 2` hace cada movimiento dos veces seguidas, ocho veces: una tal cual y siete tras un empujón suave (0,25 N por kilo)
+desde distintos lados. Una sola prueba engaña, porque el resultado cambia con muy poco. Veces que acaba en pie, de 8:
 
-`./target/tranfusion-app stances` mide las 16 posturas: entrar, sostenerla dos segundos y volver a la guardia. Los pies quedan a menos de 8 cm de
-donde se piden, y el peso y la altura, a menos del 2 %.
+| Movimiento | Kenji, una | Kenji, dos seguidas | Ren, una | Ren, dos seguidas |
+|---|---|---|---|---|
+| Tsugi-ashi, adelante y atrás | 8 | 8 | 8 | 8 |
+| Ayumi-ashi | 8 | 7 | 8 | 8 |
+| Irimi | 8 | 8 | 8 | 8 |
+| Tenkai | 8 | 8 | 8 | 8 |
+| Tenkan | 8 | 8 | 8 | 8 |
+| Irimi-tenkan | 8 | 5 | 8 | 8 |
+| Kaiten | 6 | 4 | 8 | 7 |
 
-Los dos avanzan, retroceden, andan, dan dos medias vueltas seguidas y sostienen las posturas. **Todavía no:** Kenji se cae en teiji, en
-irimi-tenkan, a la tercera repetición de irimi y al volver de musubi, heisoku y neko-ashi, y los dos se caen a la tercera de kaiten. El tsuki no se ha vuelto a practicar desde que cambió el equilibrio.
+Las medias vueltas van a pasos cortos y son lentas: de 2,5 a 4 segundos.
+
+`./target/tranfusion-app stances` mide las 16 posturas: entrar, sostenerla dos segundos y volver a la guardia. Aguantan todas menos teiji con
+Kenji, que también se cae al volver de musubi, heisoku y neko-ashi. En las que aguantan, los pies quedan a 8 cm o menos de donde se piden, y el
+peso y la altura, a un 2 % como mucho. `./target/tranfusion-app stroll 1 7` practica los números del paso desde la semilla 1, en 7 rondas.
+
+El tsuki no se ha vuelto a practicar desde que cambió el equilibrio, y se queda corto: el puño de Kenji llega a 3,0 m/s y el de Ren a 5,2, y
+los karatecas medidos pasan de 7.
 
 ## Datos para el movimiento
 

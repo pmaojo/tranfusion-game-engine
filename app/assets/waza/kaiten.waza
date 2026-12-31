@@ -1,10 +1,13 @@
 # The back foot goes in, and then half a turn as in tenkai.
+0.00-0.42  stance moto
 0.00-0.42  rear foot passes
-0.80-1.60  stance kiba
-0.80-1.60  face 90
-0.85-1.20  front foot to guard
-1.25-1.60  rear foot to guard
-1.90-2.70  stance guard
-1.90-2.70  face 90 switches
-1.95-2.30  front foot to guard
-2.35-2.70  rear foot to guard
+0.67-1.02  stance guard
+0.67-1.02  rear foot to guard
+1.15-1.95  stance hachiji
+1.15-1.95  face 90
+1.20-1.55  front foot to guard
+1.60-1.95  rear foot to guard
+2.10-2.90  stance guard
+2.10-2.90  face 90 switches
+2.15-2.50  front foot to guard
+2.55-2.90  rear foot to guard
