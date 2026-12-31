@@ -99,8 +99,9 @@ fn anatomy() -> Vec<Segment> {
             axes: [axis(X, 0.0, 145.0, [2.01, 4.17])],
         })
         out.push(Segment {
-            bone: "foot_$s", parent: .Some(first + 4), share: 0.0145, socket: .Ball, middle: Turn.about(X, rad(7.5)), fastest: 15.0, endurance: .{ tires: 0.00589, recovers: 0.00058 },
-            axes: [axis(X.scale(-1.0), -45.0, 30.0, [0.74, 2.39]), axis(Z.scale(-side), -25.0, 25.0, [0.4, 0.4]), axis(UP.scale(side), -30.0, 30.0, [0.3, 0.3])],
+            // With the weight on it and the knee bent, an ankle bends more than the 30 degrees that it does lying down.
+            bone: "foot_$s", parent: .Some(first + 4), share: 0.0145, socket: .Ball, middle: Turn {}, fastest: 15.0, endurance: .{ tires: 0.00589, recovers: 0.00058 },
+            axes: [axis(X.scale(-1.0), -45.0, 45.0, [0.74, 2.39]), axis(Z.scale(-side), -25.0, 25.0, [0.4, 0.4]), axis(UP.scale(side), -30.0, 30.0, [0.3, 0.3])],
         })
     }
     out

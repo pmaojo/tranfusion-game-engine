@@ -41,6 +41,11 @@ fn Input.key(mut i: Input, key: bgpu_window.Key, pressed: bool) -> bool {
     true
 }
 
+/// Who has to do what with this key, if it is one of theirs: W, S and D are for the first, and the arrows for the second.
+priv fn step_of(key: bgpu_window.Key) -> Option<(u64, u64)> {
+    match key { .Char(87) => .Some((0, 0)), .Char(83) => .Some((0, 1)), .Char(68) => .Some((0, 2)), .Up => .Some((1, 0)), .Down => .Some((1, 1)), .Right => .Some((1, 2)), _ => .None }
+}
+
 /// 1 for the first, -1 for the second, and 0 for none or both.
 priv fn either(a: bool, b: bool) -> f32 { if a == b { 0.0 } else if a { 1.0 } else { -1.0 } }
 
@@ -93,6 +98,7 @@ fn play(scene: Scene) needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clo
                     renderer.resize(Target { width: config.width, height: config.height, format }, device)
                 }
                 .Key { key, pressed } => {
+                    if step_of(key) is .Some(o) && o.1 < scene.ways.len() { simulation.order(o.0, if pressed { .Some(scene.ways[o.1].clone()) } else { .None }) }
                     if input.key(key, pressed) || !pressed { continue }
                     match key {
                         .Escape => return,
@@ -135,8 +141,8 @@ fn play(scene: Scene) needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clo
     }
 }
 
-/// The scene after some steps, without a window.
-fn shot(scene: Scene, steps: u64) -> Vec<u8> needs { Draw, std.sys.Env } fails { bgpu.Error, bbox3d.WorldError } {
+/// The scene after some steps, without a window, while everyone does a waza.
+fn shot(scene: Scene, steps: u64, waza: Option<Waza>) -> Vec<u8> needs { Draw, std.sys.Env } fails { bgpu.Error, bbox3d.WorldError } {
     let instance = bgpu.Instance.from_env()
     defer instance.close()
     let adapter = instance.request_adapter_from_env()?
@@ -149,6 +155,7 @@ fn shot(scene: Scene, steps: u64) -> Vec<u8> needs { Draw, std.sys.Env } fails {
     let figures = scene.figures.clone()
     simulation.release(figures)?
     if scene.falls { simulation.let_go() }
+    for i in 0..simulation.people.len() { simulation.order(i, waza) }
     for _ in 0..steps { simulation.step(Wish {})? }
     simulation.show(mut figures)
     draw(Renderer.new(t, device, scene), device.create_view(texture), device, scene.camera, simulation, figures)

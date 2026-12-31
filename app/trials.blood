@@ -103,43 +103,62 @@ priv fn Dice.next(mut d: Dice) -> f32 {
     sum - 6.0
 }
 
-/// Learns by trying: varies the skill, keeps what stands best, and tries around that, with pushes that grow. `seed` is not 0.
+/// Looks for the numbers that cost least by trying around the best ones. `spread` says how far to begin, and `cost` is also told how much
+/// of the search is done, from 0 to 1. `seed` is not 0.
+fn search(middle: Vec<f32>, spread: Vec<f32>, seed: u64, rounds: u64, tries: u64, cost: (Vec<f32>, f32) -> f32) -> (Vec<f32>, f32) {
+    let dice = Dice { state: 0x9E3779B97F4A7C15 ^ (seed << 20) }
+    let (at, wide) = (middle.clone(), spread.clone())
+    let (best, least) = (middle.clone(), 1000000.0f32)
+    let kept: u64 = tries / 4
+    for round in 0..rounds {
+        let done = round.to_f32() / rounds.to_f32()
+        let found: Vec<(f32, Vec<f32>)> = []
+        for n in 0..tries {
+            let x = if n == 1 { best.clone() } else { at.clone() }
+            if n > 1 { for i in 0..x.len() { x[i] += wide[i] * dice.next() } }
+            let c = cost(x, done)
+            found.push((c, x.clone()))
+        }
+        // The ones that did best say where to try next.
+        for k in 0..kept {
+            let low = k
+            for n in k..tries { if found[n].0 < found[low].0 { low = n } }
+            let (a, b) = (found[k].clone(), found[low].clone())
+            found[k] = b
+            found[low] = a
+        }
+        best = found[0].1.clone()
+        least = found[0].0
+        for i in 0..at.len() {
+            let (sum, squares): (f32, f32) = (0.0, 0.0)
+            for k in 0..kept { sum += found[k].1[i] / kept.to_f32() }
+            for k in 0..kept { squares += (found[k].1[i] - sum) * (found[k].1[i] - sum) / kept.to_f32() }
+            at[i] = sum
+            wide[i] = squares.sqrt() * 1.1 + 0.05 * spread[i] * (1.0 - done)
+        }
+    }
+    (best, least)
+}
+
+/// Learns to stand by trying, with pushes that grow.
 fn learn(seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
     let people = fighters(FIGHTERS)?
-    let dice = Dice { state: 0x9E3779B97F4A7C15 ^ (seed << 20) }
-    let middle = Skill {}.numbers()
-    let spread: [f32; 16] = [0.0; 16]
-    for i in 0..SKILL_NUMBERS { spread[i] = middle[i] * 0.4 + 0.01 }
-    let best = Skill {}
-    for round in 0..rounds {
-        let hardest = 80.0 + 240.0 * round.to_f32() / rounds.to_f32()
-        let tries: Vec<(f32, [f32; 16])> = []
-        for n in 0u64..20 {
-            let x = middle
-            if n > 0 { for i in 0..SKILL_NUMBERS { x[i] += spread[i] * dice.next() } }
-            let skill = Skill.from_numbers(x)
-            tries.push((cost(people, skill, hardest)?, skill.numbers()))
-        }
-        // The five that did best say where to try next.
-        for k in 0u64..5 {
-            let least = k
-            for n in k..tries.len() { if tries[n].0 < tries[least].0 { least = n } }
-            let (a, b) = (tries[k], tries[least])
-            tries[k] = b
-            tries[least] = a
-        }
-        best = Skill.from_numbers(tries[0].1)
-        for i in 0..SKILL_NUMBERS {
-            let (sum, squares): (f32, f32) = (0.0, 0.0)
-            for k in 0u64..5 { sum += tries[k].1[i] / 5.0 }
-            for k in 0u64..5 { squares += (tries[k].1[i] - sum) * (tries[k].1[i] - sum) / 5.0 }
-            middle[i] = sum
-            spread[i] = squares.sqrt() * 1.1 + 0.02 * (MOST[i] - LEAST[i]) * (1.0 - round.to_f32() / rounds.to_f32())
-        }
-        say("$round: ${tries[0].0} at $hardest N")?
+    let (middle, spread): (Vec<f32>, Vec<f32>) = ([], [])
+    let first = Skill {}
+    for x in first.numbers() {
+        middle.push(x)
+        spread.push(x * 0.4 + 0.01)
     }
-    say("$best")?
-    measure(best)?
+    let (best, least) = search(middle, spread, seed, rounds, 20, { x: Vec<f32>, done: f32 =>
+        // What breaks the simulation is as bad as falling every time.
+        try { cost(people, Skill.from_list(x), 80.0 + 240.0 * done)? } catch { why => as_bad_as_it_gets(why) }
+    })
+    let skill = Skill.from_list(best)
+    say("$least: $skill")?
+    measure(skill)?
 }
 
 fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+/// What breaks the simulation is worse than any fall.
+fn as_bad_as_it_gets(_: bbox3d.WorldError) -> f32 { 1000.0 }

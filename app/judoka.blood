@@ -26,9 +26,28 @@ struct Judoka {
     step: Option<Step> = .None
     /// What it is doing on purpose.
     doing: Option<Doing> = .None
+    /// Seconds that it has stood without doing anything.
+    rested: f32 = 0.0
     /// Where the rival is, on the ground, and whether the left foot is the nearest to it.
     ahead: Vec3
     leads_left: bool = true
+    /// The angle about the vertical of where it looks, how fast it turns on purpose, and how much it was last asked to turn.
+    facing: f32
+    turns_at: f32 = 0.0
+    turning: f32 = 0.0
+    /// Its own guard, with the pelvis from where it looks, and the foot that is in front in it.
+    guard: Option<Stance> = .None
+    guard_left: bool = true
+    /// How its feet are in guard, and how they should be now.
+    kamae: Dachi = Dachi { ahead: 0.0, beside: 0.0, front_out: 0.0, rear_out: 0.0 }
+    dachi: Dachi = Dachi { ahead: 0.0, beside: 0.0, front_out: 0.0, rear_out: 0.0 }
+    is_kamae: bool = true
+    changing: Option<Change> = .None
+    pivots: [Option<Pivot>; 2] = [.None, .None]
+    /// Where it brings its weight before it lifts a foot.
+    leans: Option<Vec3> = .None
+    /// Where the foot that is going to step will land: it has to be low enough by then.
+    reaches: Option<Vec3> = .None
     /// Of the face, of the pit of the stomach and of the belly, in guard.
     heights: [f32; 3]
     /// What someone else does to its chest, in newtons, and for how many ticks more.
@@ -133,7 +152,7 @@ fn Judoka.new(mut w: bbox3d.World, f: Figure) -> Judoka fails { bbox3d.WorldErro
     for i in 0..segments.len() {
         let (s, p) = (segments[i].clone(), poses[i])
         let body = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: bbox3d.Pos.new(p.at.x, p.at.y, p.at.z), rotation: b3_turn(p.turn), enable_sleep: false, name: s.bone.clone() })?
-        let def = bbox3d.ShapeDef { density: 1000.0, material: .{ friction: if s.bone.starts_with("foot") { 0.9 } else { 0.6 } } }
+        let def = bbox3d.ShapeDef { density: 1000.0, material: .{ friction: if s.bone.starts_with("foot") { 0.65 } else { 0.6 } } }
         for c in solids[i].capsules { let _ = w.create_capsule(body, def, c)? }
         if solids[i].sole is .Some(box) { let _ = w.create_hull(body, def, bbox3d.Hull.from_offset_box(box.0.x, box.0.y, box.0.z, b3(box.1)))? }
         // The shapes say how the mass is spread, and the share how much there is.
@@ -163,11 +182,24 @@ fn Judoka.new(mut w: bbox3d.World, f: Figure) -> Judoka fails { bbox3d.WorldErro
         soles, stance: .None,
         muscles: Vec.filled(segments.len(), [[Muscle {}; 2]; 3]), segments: move segments, bodies: move bodies, joints: move joints, kilograms: f.kilograms,
         before: poses.clone(), now: move poses, joint_at: move joint_at, rest: [r.turn for r in rest],
-        ahead: f.place.turn.apply(vec3(0.0, 0.0, 1.0)), heights,
+        ahead: f.place.turn.apply(vec3(0.0, 0.0, 1.0)), facing: yaw_of(f.place.turn), heights,
     }
     let s = j.sense(w)?
     j.leads_left = j.sole(s, LEFT_FOOT).sub(j.sole(s, RIGHT_FOOT)).dot(j.ahead) > 0.0
-    j.stance = .Some(j.stance(w)?)
+    let guard = j.stance(w)?
+    j.stance = .Some(guard.clone())
+    guard.pelvis = Turn.about(UP, -j.facing).mul(guard.pelvis)
+    let forward = guard.apart.scale(if j.leads_left { 1.0 } else { -1.0 })
+    let (front, rear) = if j.leads_left { (LEFT_FOOT, RIGHT_FOOT) } else { (RIGHT_FOOT, LEFT_FOOT) }
+    let out = if j.leads_left { 180.0 / PI } else { -180.0 / PI }
+    j.kamae = Dachi {
+        ahead: forward.dot(j.ahead), beside: forward.dot(towards(j.facing + 0.5 * PI)) * (if j.leads_left { 1.0 } else { -1.0 }),
+        front_out: near(yaw_of(s.turn[front]) - j.facing, 0.0) * out, rear_out: -near(yaw_of(s.turn[rear]) - j.facing, 0.0) * out,
+        weight: if j.leads_left { guard.left } else { 1.0 - guard.left },
+    }
+    j.dachi = j.kamae
+    j.guard_left = j.leads_left
+    j.guard = .Some(guard)
     j
 }
 
@@ -180,32 +212,52 @@ fn Judoka.bend(j: Judoka, w: bbox3d.World, i: u64, parent: u64) -> (Turn, Turn) 
 
 /// The muscles pull, each segment against its parent, for the `dt` seconds that come. Nothing else is pushed.
 fn Judoka.pull(mut j: Judoka, mut w: bbox3d.World, sense: Sense, dt: f32) fails { bbox3d.WorldError } {
-    for i in 0..j.segments.len() {
+    // What each joint pulls, and how much it slows down, for each newton metre second.
+    let n = j.segments.len()
+    let (stills, slows): (Vec<[f32; 3]>, Vec<[f32; 3]>) = (Vec.filled(n, [0.0; 3]), Vec.filled(n, [0.0; 3]))
+    let (rates, frames): (Vec<[f32; 3]>, Vec<(Turn, Turn)>) = (Vec.filled(n, [0.0; 3]), Vec.filled(n, (Turn {}, Turn {})))
+    // The same for all the joints of a segment: it is stopped by all of them at once, so each one can only do its part.
+    let all: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
         let s = j.segments[i].clone()
         let .Some(parent) = s.parent else { continue }
-        let (up, bend) = j.bend(w, i, parent)?
-        let angles = s.spread(bend)
-        let spin = up.inverse().apply(ours(w.body_angular_velocity(j.bodies[i])?).sub(ours(w.body_angular_velocity(j.bodies[parent])?)))
-        let torque = vec3(0.0, 0.0, 0.0)
-        let is_past = false
+        frames[i] = j.bend(w, i, parent)?
+        let angles = s.spread(frames[i].1)
+        let spin = frames[i].0.inverse().apply(ours(w.body_angular_velocity(j.bodies[i])?).sub(ours(w.body_angular_velocity(j.bodies[parent])?)))
+        let most_slow: f32 = 0.0
         for k in 0..s.axes.len() {
             let axis = s.axes[k]
             let (x, rate) = (angles[k] / axis.half, spin.dot(axis.along))
-            if x.abs() > 1.0 { is_past = true }
             // What tissue itself slows down.
             let strongest = std.num.max(axis.strength[0], axis.strength[1]) * j.kilograms
-            let (still, drag) = (0.0f32, -0.1 * strongest / s.fastest * rate)
+            let (still, slow) = (0.0f32, 0.1 * strongest / s.fastest)
             for g in 0u64..2 {
                 let way = if g == 0 { 1.0f32 } else { -1.0f32 }
                 j.muscles[i][k][g].step(dt, s.endurance)
                 let most = j.muscles[i][k][g].effort() * axis.strength[g] * j.kilograms * by_length(x)
                 still += way * most
-                drag += way * most * (by_speed(way * rate / s.fastest) - 1.0)
+                if rate.abs() > 0.0001 { slow += way * most * (1.0 - by_speed(way * rate / s.fastest)) / rate }
             }
+            stills[i][k] = still
+            slows[i][k] = slow
+            rates[i][k] = rate
+            most_slow = std.num.max(most_slow, slow)
+        }
+        all[i] += most_slow
+        all[parent] += most_slow
+    }
+    for i in 0..n {
+        let s = j.segments[i].clone()
+        let .Some(parent) = s.parent else { continue }
+        let (up, bend) = frames[i]
+        let angles = s.spread(bend)
+        let torque = vec3(0.0, 0.0, 0.0)
+        let is_past = false
+        for k in 0..s.axes.len() {
+            if angles[k].abs() > s.axes[k].half { is_past = true }
             // What speed takes away can stop the joint within the step, but not throw it back.
-            let stops = sense.light[i][k] * rate.abs() / dt
-            if drag.abs() > 0.0 { drag *= stops / (stops + drag.abs()) }
-            torque = torque.add(axis.along.scale(still + drag))
+            let slow = slows[i][k] / (1.0 + dt * std.num.max(all[i], all[parent]) / sense.light[i][k])
+            torque = torque.add(s.axes[k].along.scale(stills[i][k] - slow * rates[i][k]))
         }
         let t = up.apply(torque)
         w.apply_torque(j.bodies[i], b3(t), true)?
@@ -237,6 +289,7 @@ fn Judoka.let_go(mut j: Judoka) {
     j.stance = .None
     j.step = .None
     j.doing = .None
+    j.changing = .None
     for i in 0..j.muscles.len() { for a in 0u64..3 { for g in 0u64..2 { j.muscles[i][a][g].asked = 0.0 } } }
 }
 

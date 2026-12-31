@@ -1,0 +1,4 @@
+# Half a turn on the ball of the front foot, and the back one goes round behind.
+0.00-0.80  front foot pivots
+0.10-0.80  face 180
+0.15-0.75  rear foot to guard

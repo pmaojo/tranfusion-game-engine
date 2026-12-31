@@ -47,7 +47,7 @@ fn try_waza(figure: Figure, waza: Waza) -> Strike fails { bbox3d.WorldError } {
 
     let seen: Vec<Instant> = []
     let slid: f32 = 0.0
-    for _ in 0..600 {
+    for _ in 0..400 {
         step_once(mut world, mut people)?
         let s = people[0].sense(world)?
         let c = world.body_world_center(people[0].bodies[arm + 2])?
@@ -99,9 +99,37 @@ fn try_waza(figure: Figure, waza: Waza) -> Strike fails { bbox3d.WorldError } {
     }
 }
 
+/// How far a punch is from the real ones: 1 for each number that is as far as they are from each other, and more for what is no punch.
+fn Strike.cost(s: Strike) -> f32 {
+    let sum: f32 = if s.stands { 0.0 } else { 100.0 }
+    for i in 0..STRIKE_COUNT {
+        let z = (s.numbers[i] - REAL_MEAN[i]) / REAL_SPREAD[i]
+        sum += std.num.min(z * z, 40.0f32)
+    }
+    let (slid, off) = (std.num.max(s.slid - 0.03, 0.0f32) / 0.03, std.num.max(s.off - 0.03, 0.0f32) / 0.03)
+    sum + std.num.min(slid * slid, 40.0f32) + std.num.min(off * off, 40.0f32)
+}
+
+/// Practises a waza with both fighters until it is as those of real karateka, and says it with the new numbers.
+fn practise(name: str, seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    let (waza, people) = (waza_named(name)?, fighters(FIGHTERS)?)
+    let (middle, spread) = waza.numbers()
+    let (best, least) = search(middle, spread, seed, rounds, 40, { x: Vec<f32>, _: f32 =>
+        try {
+            let sum: f32 = 0.0
+            for f in people { sum += try_waza(f, waza.with(x))?.cost() }
+            sum
+        } catch { why => as_bad_as_it_gets(why) }
+    })
+    let words = waza.with(best).write()
+    say("$least\n$words")?
+    tell(waza.with(best))?
+}
+
 /// Says how a punch is next to the real ones.
-fn compare(name: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
-    let waza = waza_named(name)?
+fn compare(name: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } { tell(waza_named(name)?)? }
+
+priv fn tell(waza: Waza) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
     for f in fighters(FIGHTERS)? {
         let s = try_waza(f, waza)?
         say("${f.kilograms} kg: stands ${s.stands}, front foot slid ${s.slid} m, fist ${s.off} m off its height and ${s.reach} m ahead of the hips, the mat gives ${s.twist} N·m/kg")?

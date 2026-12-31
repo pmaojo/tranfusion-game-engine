@@ -13,6 +13,10 @@ sigue siendo la jugable hasta que esta la iguale.
 - [ ] **3. Cuerpos simulados,** sin fuerzas invisibles ni posturas impuestas:
   - [x] **Cuerpo:** masas, límites articulares y músculos opuestos que tardan en activarse y se cansan.
   - [x] **En pie:** aguanta en guardia solo con los pies, resiste empujones y da un paso si hace falta.
+  - [ ] **Posturas, desplazamientos y giros:** la base de todo lo demás.
+    - [x] Tsugi-ashi hacia delante y hacia atrás, y ayumi-ashi, seguidos y sin caerse.
+    - [ ] Irimi, tenkai, tenkan, irimi-tenkan y kaiten.
+    - [ ] Zenkutsu, kokutsu, kiba, neko-ashi y las demás posturas.
   - [ ] **Tsuki:** escrito como intención, con la fuerza desde el suelo.
   - [ ] **Parada:** el rival ve el golpe, reacciona con retraso humano y lo desvía por contacto.
 - [ ] **4. Combate jugable:** agarres del judogi que se tensan y resbalan, derribos y caídas, reglas y rival.

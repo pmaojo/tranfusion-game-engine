@@ -13,24 +13,41 @@ namespace tranfusion_app
     matters: f32
 }
 
-/// What a foot does: carries the body with a force at a point, or goes somewhere in the air.
+/// What a foot does: presses the mat, or goes somewhere in the air.
 @derive(Copy) struct Footing {
     foot: u64
     sole: Vec3
+    /// What the mat would better give it, and where.
     force: Vec3
     at: Vec3
-    /// The part of the weight that it carries.
+    /// The part of the weight that it would better carry.
     share: f32
     /// How the sole should go faster, and how the foot should turn faster.
     moves: Vec3
     turns: Vec3
+    is_up: bool = false
+    /// Half of what it dares to press of the sole, across and along, and where the foot looks.
+    half: Vec3
+    turn: Turn
+    /// The torque with which the mat brakes it while it turns on it, if it does.
+    brakes: Option<f32> = .None
 }
 
 /// The feet matter most, then what the ground gives, and then the figure.
 priv const FEET: f32 = 50.0
-priv const GROUND: f32 = 10.0
+/// What cannot be otherwise: nothing but the mat moves the body as a whole, and a muscle or a foot has what it has.
+priv const HELD: f32 = 1000.0
+/// Times that it looks for what is not enough.
+priv const ROUNDS: u64 = 12
+/// After these, it lets nothing go again, so that it ends.
+priv const FREE_ROUNDS: u64 = 5
+/// How much of its weight a foot can hold against sliding, and in meters, against twisting.
+priv const GRIP: f32 = 0.5
+priv const TWIST: f32 = 0.05
 /// Squared meters: what a turn of the foot matters against a move of it.
 priv const FOOT_TURN: f32 = 0.02
+/// The same for a torque against a force, one over squared meters.
+priv const TORQUE: f32 = 100.0
 
 /// How a point goes faster when this freedom does.
 priv fn Freedom.moves(f: Freedom, p: Vec3) -> Vec3 { if f.turns { f.axis.cross(p.sub(f.at)) } else { f.axis } }
@@ -47,17 +64,22 @@ priv fn Judoka.has(j: Judoka, segment: u64, part: u64) -> bool {
     false
 }
 
-/// The torque on each freedom. The first six are the body as a whole, which nothing but the ground can move.
-fn Judoka.efforts(j: Judoka, s: Sense, ways: Vec<Freedom>, feet: Vec<Footing>, pulls: Vec<Pull>) -> Vec<f32> {
+/// The torque on each freedom, and never more than `limits`: that way and the other. A joint does not go
+/// faster either way than `room`: that is where its range ends. The first six are the body as a whole, which
+/// nothing but the ground can move. What the mat gives to each foot is found at the same time as the movement.
+fn Judoka.efforts(j: Judoka, s: Sense, ways: Vec<Freedom>, feet: Vec<Footing>, pulls: Vec<Pull>, limits: Vec<(f32, f32)>, room: Vec<(f32, f32)>) -> Vec<f32> {
     let n = ways.len()
-    let after: Vec<bool> = Vec.filled(n * j.segments.len(), false)
-    for a in 0..n { for i in 0..j.segments.len() { after[a * j.segments.len() + i] = j.has(ways[a].segment, i) } }
     let count = j.segments.len()
+    let after: Vec<bool> = Vec.filled(n * count, false)
+    for a in 0..n { for i in 0..count { after[a * count + i] = j.has(ways[a].segment, i) } }
+    let down: Vec<Footing> = []
+    for f in feet { if !f.is_up { down.push(f) } }
+    // The movement, and then the force and the torque that each foot gets in the middle of its sole.
+    let all = n + 6 * down.len()
 
-    // How hard it is to move each freedom, and how much each one drags the others.
-    let mass: Vec<f32> = Vec.filled(n * n, 0.0)
-    // What each one has to give: the weight, less what the ground carries.
-    let carries: Vec<f32> = []
+    // What each freedom needs: the weight, what is hard to move, and less what the mat gives.
+    let needs: Vec<f32> = Vec.filled(n * all, 0.0)
+    let weighs: Vec<f32> = []
     for a in 0..n {
         let (deep, i) = (ways[a], ways[a].segment)
         for b in 0..a + 1 {
@@ -66,29 +88,40 @@ fn Judoka.efforts(j: Judoka, s: Sense, ways: Vec<Freedom>, feet: Vec<Footing>, p
             let force = other.moves(s.center[i]).scale(s.mass[i])
             let about = if other.turns { s.resists(i, other.axis) } else { vec3(0.0, 0.0, 0.0) }
             let m = deep.takes(force, s.center[i]) + (if deep.turns { deep.axis.dot(about) } else { 0.0 })
-            mass[a * n + b] = m
-            mass[b * n + a] = m
+            needs[a * all + b] = m
+            needs[b * all + a] = m
         }
-        let load = deep.takes(vec3(0.0, s.mass[i] * GRAVITY, 0.0), s.center[i])
-        for f in feet { if after[a * count + f.foot] { load -= deep.takes(f.force, f.at) } }
-        carries.push(load)
+        weighs.push(deep.takes(vec3(0.0, s.mass[i] * GRAVITY, 0.0), s.center[i]))
+        for k in 0..down.len() {
+            if !after[a * count + down[k].foot] { continue }
+            let (v, at) = (deep.moves(down[k].sole), a * all + n + 6 * k)
+            needs[at] = -v.x
+            needs[at + 1] = -v.y
+            needs[at + 2] = -v.z
+            if deep.turns {
+                needs[at + 3] = -deep.axis.x
+                needs[at + 4] = -deep.axis.y
+                needs[at + 5] = -deep.axis.z
+            }
+        }
     }
 
     // The movement that misses the least of what is wanted.
-    let left: Vec<f64> = Vec.filled(n * n, 0.0)
-    let right: Vec<f64> = Vec.filled(n, 0.0)
-    let row: Vec<f32> = Vec.filled(n, 0.0)
+    let left: Vec<f64> = Vec.filled(all * all, 0.0)
+    let right: Vec<f64> = Vec.filled(all, 0.0)
+    let row: Vec<f32> = Vec.filled(all, 0.0)
     for a in 0..n {
-        let k = ways[a].matters * mass[a * n + a]
-        left[a * n + a] += k.to_f64()
+        let k = ways[a].matters * needs[a * all + a]
+        left[a * all + a] += k.to_f64()
         right[a] += (k * ways[a].wanted).to_f64()
     }
     for f in feet {
+        let matters = (if f.is_up { j.skill.gait.swinging } else { FEET }) * j.kilograms
         for (axis, moves, turns) in [(vec3(1.0, 0.0, 0.0), f.moves.x, f.turns.x), (vec3(0.0, 1.0, 0.0), f.moves.y, f.turns.y), (vec3(0.0, 0.0, 1.0), f.moves.z, f.turns.z)] {
             for a in 0..n { row[a] = if after[a * count + f.foot] { ways[a].moves(f.sole).dot(axis) } else { 0.0 } }
-            ask(mut left, mut right, row, moves, FEET * j.kilograms)
+            ask(mut left, mut right, row, moves, matters)
             for a in 0..n { row[a] = if after[a * count + f.foot] && ways[a].turns { ways[a].axis.dot(axis) } else { 0.0 } }
-            ask(mut left, mut right, row, turns, FEET * FOOT_TURN * j.kilograms)
+            ask(mut left, mut right, row, turns, FOOT_TURN * matters)
         }
     }
     for p in pulls {
@@ -99,28 +132,138 @@ fn Judoka.efforts(j: Judoka, s: Sense, ways: Vec<Freedom>, feet: Vec<Footing>, p
             ask(mut left, mut right, row, wanted, p.matters)
         }
     }
-    for a in 0u64..6 {
-        for b in 0..n { row[b] = mass[a * n + b] }
-        ask(mut left, mut right, row, -carries[a], GROUND / mass[a * n + a])
-    }
-    solve(mut left, mut right)
+    for a in 0..n { row[a] = 0.0 }
 
-    let gives: Vec<f32> = []
-    for a in 0..n {
-        let sum = carries[a]
-        for b in 0..n { sum += mass[a * n + b] * right[b].to_f32() }
-        gives.push(sum)
+    // What the feet get between them, and how they would better share it.
+    let sum = vec3(0.0, 0.0, 0.0)
+    for f in down { sum = sum.add(f.force) }
+    for i in 0u64..3 {
+        for k in 0..down.len() { row[n + 6 * k + i] = 1.0 }
+        ask(mut left, mut right, row, if i == 0 { sum.x } else if i == 1 { sum.y } else { sum.z }, j.skill.gait.ground / j.kilograms)
+        for k in 0..down.len() { row[n + 6 * k + i] = 0.0 }
     }
-    // What the ground has to give besides, through the feet that carry.
-    let (force, about) = (vec3(gives[0], gives[1], gives[2]), vec3(gives[3], gives[4], gives[5]))
-    for f in feet { about = about.sub(f.at.sub(ways[3].at).cross(force.scale(f.share))) }
-    for a in 6..n {
-        for f in feet {
-            if !after[a * count + f.foot] { continue }
-            gives[a] -= ways[a].takes(force.scale(f.share), f.at) + ways[a].axis.dot(about) * f.share
+    for k in 0..down.len() {
+        let (f, t) = (down[k].force, down[k].at.sub(down[k].sole).cross(down[k].force))
+        let better: [f32; 6] = [f.x, f.y, f.z, t.x, t.y, t.z]
+        for i in 0u64..6 {
+            let m = (j.skill.gait.sharing * (if i < 3 { 1.0 } else { TORQUE }) / j.kilograms).to_f64()
+            let a = n + 6 * k + i
+            left[a * all + a] += m
+            right[a] += m * better[i].to_f64()
         }
     }
+    for b in 0..all { row[b] = 0.0 }
+    for k in 0..down.len() {
+        if down[k].brakes is .Some(t) {
+            row[n + 6 * k + 4] = 1.0
+            ask(mut left, mut right, row, t, 100.0 * TORQUE * j.skill.gait.sharing / j.kilograms)
+            row[n + 6 * k + 4] = 0.0
+        }
+    }
+    for a in 0u64..6 {
+        for b in 0..all { row[b] = needs[a * all + b] }
+        ask(mut left, mut right, row, -weighs[a], HELD / needs[a * all + a])
+    }
+
+    // Where something would go past what there is, it is held there, and the rest makes do. What is no longer needed is let go.
+    // What is held comes on top of what is solved already: for joint `a` its torque is row `a` and its end is row `n + a`, and then the soles.
+    solve_half(mut left, mut right)
+    let sides: Vec<f32> = []
+    for f in down { for r in f.limits() { for x in r { sides.push(x) } } }
+    let edges = EDGES * down.len()
+    let held: Vec<f32> = Vec.filled(2 * n + edges, 0.0)
+    let halves: Vec<Option<Vec<f64>>> = Vec.filled(2 * n + edges, .None)
+    let gives: Vec<f32> = []
+    for round in 0..ROUNDS {
+        let on: Vec<u64> = []
+        let (between, off): (Vec<f64>, Vec<f64>) = ([], [])
+        for c in 0..held.len() { if held[c] != 0.0 { on.push(c) } }
+        for p in 0..on.len() {
+            let c = on[p]
+            if halves[c] is .None {
+                let half: Vec<f64> = Vec.filled(all, 0.0)
+                if c < n { for b in 0..all { half[b] = needs[c * all + b].to_f64() } } else if c < 2 * n { half[c - n] = 1.0 } else {
+                    let e = c - 2 * n
+                    for i in 0u64..6 { half[n + 6 * (e / EDGES) + i] = sides[e * 6 + i].to_f64() }
+                }
+                forward(left, mut half)
+                halves[c] = .Some(move half)
+            }
+        }
+        for p in 0..on.len() {
+            let c = on[p]
+            let up = held[c] > 0.0
+            let (goal, firm) = if c < n { ((if up { limits[c].0 } else { -limits[c].1 }) - weighs[c], j.skill.gait.firmly / needs[c * all + c]) } else if c < 2 * n {
+                (if up { room[c - n].0 } else { -room[c - n].1 }, j.skill.gait.bones * needs[(c - n) * all + c - n])
+            } else { (0.0f32, j.skill.gait.firmly * (if (c - 2 * n) % EDGES < 5 { 1.0 } else { TORQUE }) / j.kilograms) }
+            let .Some(half) = halves[c].clone() else { continue }
+            for q in 0..on.len() {
+                between.push(if q > p { 0.0 } else if halves[on[q]] is .Some(other) { dot(half, other) + (if q == p { 1.0 / firm.to_f64() } else { 0.0 }) } else { 0.0 })
+            }
+            off.push(goal.to_f64() - dot(half, right))
+        }
+        solve_half(mut between, mut off)
+        back(between, mut off)
+        let x = right.clone()
+        for p in 0..on.len() { if halves[on[p]] is .Some(half) { for b in 0..all { x[b] += half[b] * off[p] } } }
+        back(left, mut x)
+
+        gives = weighs.clone()
+        for a in 0..n { for b in 0..all { gives[a] += needs[a * all + b] * x[b].to_f32() } }
+        let is_new = false
+        for a in 6..n {
+            // Where its range ends, the ligaments give what the muscles do not.
+            let goes = x[a].to_f32()
+            let spare: f32 = if held[n + a] == 0.0 { 1.0 } else { 0.0 }
+            let end: f32 = if goes > room[a].0 + spare { 1.0 } else if goes < -room[a].1 - spare { -1.0 } else { 0.0 }
+            if end != held[n + a] && (end != 0.0 || round < FREE_ROUNDS) {
+                held[n + a] = end
+                held[a] = 0.0
+                is_new = true
+            }
+            // One that is held goes a little past, or it would not need to be.
+            let more = if held[a] == 0.0 { 1.01f32 } else { 1.0f32 }
+            let now: f32 = if gives[a] > limits[a].0 * more { 1.0 } else if gives[a] < -limits[a].1 * more { -1.0 } else { 0.0 }
+            if held[n + a] == 0.0 && now != held[a] && (now != 0.0 || round < FREE_ROUNDS) {
+                held[a] = now
+                is_new = true
+            }
+        }
+        for e in 0..edges {
+            let over: f32 = 0.0
+            for i in 0u64..6 { over += sides[e * 6 + i] * x[n + 6 * (e / EDGES) + i].to_f32() }
+            let c = 2 * n + e
+            let now: f32 = if over > (if held[c] != 0.0 { 0.0 } else if e % EDGES < 5 { 1.0 } else { 0.1 }) { 1.0 } else { 0.0 }
+            if now != held[c] && (now != 0.0 || round < FREE_ROUNDS) {
+                held[c] = now
+                is_new = true
+            }
+        }
+        if !is_new { break }
+    }
     gives
+}
+
+priv fn dot(a: Vec<f64>, b: Vec<f64>) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..a.len() { sum += a[i] * b[i] }
+    sum
+}
+
+priv const EDGES: u64 = 11
+
+/// What of the force and the torque on a sole can never be more than nothing: it does not hang from the mat, nor slides, nor tips over
+/// its edges, nor twists.
+priv fn Footing.limits(f: Footing) -> Vec<Vec<f32>> {
+    let (x, z) = (flat(f.turn.apply(vec3(1.0, 0.0, 0.0))).normalize(), flat(f.turn.apply(vec3(0.0, 0.0, 1.0))).normalize())
+    let out: Vec<Vec<f32>> = [[0.0, -1.0, 0.0, 0.0, 0.0, 0.0]]
+    for side in [1.0f32, -1.0f32] { for v in [x, z] { out.push([side * v.x, -GRIP, side * v.z, 0.0, 0.0, 0.0]) } }
+    for side in [1.0f32, -1.0f32] {
+        out.push([0.0, -f.half.z, 0.0, side * x.x, 0.0, side * x.z])
+        out.push([0.0, -f.half.x, 0.0, side * z.x, 0.0, side * z.z])
+        out.push([0.0, -TWIST, 0.0, 0.0, side, 0.0])
+    }
+    out
 }
 
 /// Asks for `row` times the movement to be `wanted`.
@@ -134,8 +277,8 @@ priv fn ask(mut left: Vec<f64>, mut right: Vec<f64>, row: Vec<f32>, wanted: f32,
     }
 }
 
-/// Leaves in `right` what `left` turns into it. `left` is symmetric, only its lower half is read, and it is spent.
-priv fn solve(mut left: Vec<f64>, mut right: Vec<f64>) {
+/// Turns `left` into the half that by its own mirror gives it back, and solves for that half. `left` is symmetric and only its lower half is read.
+priv fn solve_half(mut left: Vec<f64>, mut right: Vec<f64>) {
     let n = right.len()
     for a in 0..n {
         for b in 0..a + 1 {
@@ -144,22 +287,33 @@ priv fn solve(mut left: Vec<f64>, mut right: Vec<f64>) {
             left[a * n + b] = if a == b { std.num.max(sum, 0.000000001f64).sqrt() } else { sum / left[b * n + b] }
         }
     }
+    forward(left, mut right)
+}
+
+priv fn forward(half: Vec<f64>, mut right: Vec<f64>) {
+    let n = right.len()
     for a in 0..n {
         let sum = right[a]
-        for c in 0..a { sum -= left[a * n + c] * right[c] }
-        right[a] = sum / left[a * n + a]
+        for c in 0..a { sum -= half[a * n + c] * right[c] }
+        right[a] = sum / half[a * n + a]
     }
+}
+
+/// The other half: leaves in `right` the solution.
+priv fn back(half: Vec<f64>, mut right: Vec<f64>) {
+    let n = right.len()
     for m in 1..n + 1 {
         let a = n - m
-        let sum = right[a]
-        for c in a + 1..n { sum -= left[c * n + a] * right[c] }
-        right[a] = sum / left[a * n + a]
+        right[a] = right[a] / half[a * n + a]
+        let known = right[a]
+        for c in 0..a { right[c] -= half[a * n + c] * known }
     }
 }
 
 test "three equations are solved" {
     let left: Vec<f64> = [4.0, 0.0, 0.0, 2.0, 5.0, 0.0, 1.0, 3.0, 6.0]
     let right: Vec<f64> = [4.0 + 4.0 + 3.0, 2.0 + 10.0 + 9.0, 1.0 + 6.0 + 18.0]
-    solve(mut left, mut right)
+    solve_half(mut left, mut right)
+    back(left, mut right)
     for i in 0u64..3 { assert (right[i] - (i + 1).to_f64()).abs() < 0.000001 }
 }

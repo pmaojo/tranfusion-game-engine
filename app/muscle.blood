@@ -17,6 +17,15 @@ fn Muscle.step(mut m: Muscle, dt: f32, e: Endurance) {
     m.tired = std.num.clamp(m.tired + dt * (e.tires * m.effort() - e.recovers * m.tired), 0.0f32, 1.0f32)
 }
 
+/// The least that there can be after this time: it does not let go at once.
+fn Muscle.lingers(m: Muscle, dt: f32) -> f32 { m.active * (-dt / LET_GO).exp() }
+
+/// Asks for what makes it give `wanted` after this time, or as near as it can.
+fn Muscle.aim(mut m: Muscle, wanted: f32, dt: f32) {
+    let takes = if wanted > m.active { RISE } else { LET_GO }
+    m.asked = std.num.clamp(m.active + (wanted - m.active) / (1.0 - (-dt / takes).exp()), 0.0f32, 1.0f32)
+}
+
 /// The part of its strength that it uses.
 fn Muscle.effort(m: Muscle) -> f32 { std.num.min(m.active, 1.0 - m.tired) }
 
@@ -35,6 +44,15 @@ test "a muscle takes a moment to begin and another to let go" {
     m.asked = 0.0
     m.step(0.02, .{})
     assert m.active > 0.5
+}
+
+test "who asks a muscle in time gets what is wanted" {
+    let m = Muscle {}
+    for wanted in [0.1f32, 0.2, 0.18] {
+        m.aim(wanted, 0.005)
+        m.step(0.005, .{})
+        assert (m.active - wanted).abs() < 0.001
+    }
 }
 
 test "a muscle at full effort tires, and recovers when it rests" {

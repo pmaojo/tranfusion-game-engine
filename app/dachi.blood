@@ -1,0 +1,129 @@
+/// How the feet are when someone stands, and how the whole guard turns or changes sides.
+namespace tranfusion_app
+
+/// From sole to sole, in meters along and across where they look, for Kenji and Ren alike. Degrees are how far each foot looks outwards,
+/// and how far the hips open towards the back leg. `weight` is the part on the front foot, and `height` is of that of the guard.
+@derive(Copy) struct Dachi { ahead: f32, beside: f32, front_out: f32, rear_out: f32, weight: f32 = 0.5, height: f32 = 1.0, hips: f32 = 0.0 }
+
+/// Lengths, widths and weights are in the ranges of `kamae` in `schema/goi.json` of Budopath, where it has them. The rest is a proposal.
+fn dachi_named(name: str) -> Option<Dachi> {
+    if name == "musubi" { return .Some(Dachi { ahead: 0.0, beside: 0.16, front_out: 25.0, rear_out: 25.0, height: 1.03 }) }
+    if name == "heisoku" { return .Some(Dachi { ahead: 0.0, beside: 0.14, front_out: 0.0, rear_out: 0.0, height: 1.03 }) }
+    if name == "heiko" { return .Some(Dachi { ahead: 0.0, beside: 0.36, front_out: 0.0, rear_out: 0.0, height: 1.02 }) }
+    if name == "hachiji" { return .Some(Dachi { ahead: 0.0, beside: 0.36, front_out: 25.0, rear_out: 25.0, height: 1.02 }) }
+    if name == "uchi-hachiji" { return .Some(Dachi { ahead: 0.0, beside: 0.40, front_out: -20.0, rear_out: -20.0, height: 1.0 }) }
+    if name == "renoji" { return .Some(Dachi { ahead: 0.30, beside: 0.06, front_out: 0.0, rear_out: 60.0, height: 1.02, hips: 30.0 }) }
+    if name == "teiji" { return .Some(Dachi { ahead: 0.30, beside: 0.02, front_out: 0.0, rear_out: 80.0, height: 1.02, hips: 40.0 }) }
+    if name == "moto" { return .Some(Dachi { ahead: 0.45, beside: 0.26, front_out: 5.0, rear_out: 25.0, height: 0.97, hips: 20.0 }) }
+    if name == "zenkutsu" { return .Some(Dachi { ahead: 0.72, beside: 0.28, front_out: 0.0, rear_out: 30.0, weight: 0.62, height: 0.90, hips: 15.0 }) }
+    if name == "kokutsu" { return .Some(Dachi { ahead: 0.65, beside: 0.08, front_out: 0.0, rear_out: 75.0, weight: 0.35, height: 0.90, hips: 45.0 }) }
+    if name == "neko-ashi" { return .Some(Dachi { ahead: 0.36, beside: 0.12, front_out: 0.0, rear_out: 40.0, weight: 0.22, height: 0.92, hips: 30.0 }) }
+    if name == "sanchin" { return .Some(Dachi { ahead: 0.22, beside: 0.34, front_out: -15.0, rear_out: -10.0, height: 0.98 }) }
+    if name == "hangetsu" { return .Some(Dachi { ahead: 0.55, beside: 0.32, front_out: -15.0, rear_out: -10.0, height: 0.93, hips: 10.0 }) }
+    if name == "kiba" { return .Some(Dachi { ahead: 0.0, beside: 0.75, front_out: 5.0, rear_out: 5.0, height: 0.85 }) }
+    if name == "fudo" { return .Some(Dachi { ahead: 0.55, beside: 0.45, front_out: 10.0, rear_out: 35.0, height: 0.90, hips: 25.0 }) }
+    if name == "sochin" { return .Some(Dachi { ahead: 0.62, beside: 0.50, front_out: 15.0, rear_out: 40.0, height: 0.88, hips: 30.0 }) }
+    .None
+}
+
+/// Where an angle about the vertical looks.
+fn towards(yaw: f32) -> Vec3 { vec3(yaw.sin(), 0.0, yaw.cos()) }
+/// The angle about the vertical of where a segment looks.
+fn yaw_of(t: Turn) -> f32 {
+    let v = t.apply(vec3(0.0, 0.0, 1.0))
+    v.x.atan2(v.z)
+}
+/// The same angle, written as near to another as it can be.
+fn near(yaw: f32, other: f32) -> f32 { yaw - 2.0 * PI * ((yaw - other) / (2.0 * PI)).round() }
+/// From 0 to 1, beginning and ending still.
+fn ease(t: f32) -> f32 {
+    let x = std.num.clamp(t, 0.0f32, 1.0f32)
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// From the back sole to the front one.
+fn Dachi.forward(d: Dachi, yaw: f32, leads_left: bool) -> Vec3 {
+    towards(yaw).scale(d.ahead).add(towards(yaw + 0.5 * PI).scale(if leads_left { d.beside } else { -d.beside }))
+}
+/// Where a foot looks.
+fn Dachi.toes(d: Dachi, yaw: f32, leads_left: bool, foot: u64) -> f32 {
+    let out = if (foot == LEFT_FOOT) == leads_left { d.front_out } else { d.rear_out }
+    yaw + (if foot == LEFT_FOOT { out } else { -out }) * PI / 180.0
+}
+fn Dachi.on_left(d: Dachi, leads_left: bool) -> f32 { if leads_left { d.weight } else { 1.0 - d.weight } }
+
+/// The turn as a mirror shows it.
+priv fn mirrored(t: Turn) -> Turn { Turn { x: t.x, y: -t.y, z: -t.z, w: t.w } }
+
+/// The same guard with the other foot in front.
+fn Stance.mirror(s: Stance) -> Stance {
+    let bends: Vec<Turn> = []
+    for i in 0..s.bends.len() { bends.push(mirrored(s.bends[if i <= HEAD { i } else if i < 10 { i + 6 } else { i - 6 }])) }
+    Stance { bends: move bends, pelvis: mirrored(s.pelvis), height: s.height, left: 1.0 - s.left, apart: s.apart }
+}
+
+/// Going from a guard to another. The turns of the pelvis are from where the guard looks.
+struct Change { time: f32 = 0.0, takes: f32, yaw: [f32; 2], from: Stance, to: Stance }
+
+/// A foot that turns without leaving the mat.
+@derive(Copy) struct Pivot { yaw: [f32; 2], time: f32 = 0.0, takes: f32 }
+
+/// The guard that someone has when they look ahead, with a foot in front and the feet as `dachi` says.
+priv fn Judoka.guard_for(j: Judoka, dachi: Dachi, leads_left: bool, is_kamae: bool) -> Option<Stance> {
+    let .Some(own) = j.guard.clone() else { return .None }
+    let out = if leads_left == j.guard_left { own.clone() } else { own.mirror() }
+    if !is_kamae {
+        let side = if leads_left { -1.0f32 } else { 1.0f32 }
+        out.pelvis = Turn.about(UP, side * dachi.hips * PI / 180.0 - yaw_of(out.pelvis)).mul(out.pelvis)
+    }
+    out.height = own.height * dachi.height
+    out.left = dachi.on_left(leads_left)
+    .Some(out)
+}
+
+/// Begins to look `turn` radians to the left of where it looks, with this foot in front.
+fn Judoka.change(mut j: Judoka, turn: f32, leads_left: bool, takes: f32) {
+    let .Some(now) = j.stance.clone() else { return }
+    let .Some(to) = j.guard_for(j.dachi, leads_left, j.is_kamae) else { return }
+    now.pelvis = Turn.about(UP, -j.facing).mul(now.pelvis)
+    let goal = (if j.changing is .Some(c) { c.yaw[1] } else { j.facing }) + turn
+    j.leads_left = leads_left
+    j.changing = .Some(Change { takes: std.num.max(takes, 0.05f32), yaw: [j.facing, goal], from: move now, to: move to })
+}
+
+/// Where the guard will look when it has changed.
+fn Judoka.will_face(j: Judoka) -> f32 { if j.changing is .Some(c) { c.yaw[1] } else { j.facing } }
+
+/// Moves the guard on its way to the new one. The legs keep no figure meanwhile: they go where the feet and the pelvis need.
+fn Judoka.keep_changing(mut j: Judoka, s: Sense, dt: f32) {
+    j.turns_at = 0.0
+    let (.Some(c), .Some(stance)) = (j.changing.clone(), j.stance.clone()) else { return }
+    c.time += dt
+    let t = std.num.min(c.time / c.takes, 1.0f32)
+    let u = ease(t)
+    j.facing = c.yaw[0] + (c.yaw[1] - c.yaw[0]) * u
+    j.turns_at = (c.yaw[1] - c.yaw[0]) * 6.0 * t * (1.0 - t) / c.takes
+    j.ahead = towards(j.facing)
+    for i in 1..stance.bends.len() {
+        stance.bends[i] = if is_leg(i) { s.turn[j.segments[i].parent ?? PELVIS].inverse().mul(s.turn[i]) } else { c.from.bends[i].mix(c.to.bends[i], u) }
+    }
+    stance.pelvis = Turn.about(UP, j.facing).mul(c.from.pelvis.mix(c.to.pelvis, u))
+    stance.height = c.from.height + (c.to.height - c.from.height) * u
+    stance.left = c.from.left + (c.to.left - c.from.left) * u
+    stance.apart = j.dachi.forward(j.facing, j.leads_left).scale(if j.leads_left { 1.0 } else { -1.0 })
+    j.stance = .Some(stance)
+    j.changing = if t < 1.0 { .Some(c) } else { .None }
+}
+
+fn is_leg(i: u64) -> bool { (i >= LEFT_FOOT - 2 && i <= LEFT_FOOT) || i >= RIGHT_FOOT - 2 }
+
+test "a guard seen twice in a mirror is the same" {
+    let bends: Vec<Turn> = []
+    for i in 0u64..16 { bends.push(Turn.about(vec3(0.6, 0.0, 0.8), 0.1 * i.to_f32())) }
+    let s = Stance { bends: move bends, pelvis: Turn.about(UP, 0.4), height: 1.0, left: 0.6, apart: vec3(0.0, 0.0, 0.0) }
+    let m = s.mirror()
+    assert (yaw_of(m.pelvis) + 0.4).abs() < 0.0001 && (m.left - 0.4).abs() < 0.0001
+    assert m.bends[4].y == -s.bends[10].y && m.bends[4].x == s.bends[10].x
+    let back = m.mirror()
+    for i in 0u64..16 { assert back.bends[i] == s.bends[i] }
+}

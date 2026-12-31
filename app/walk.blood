@@ -1,0 +1,192 @@
+/// Going from one place to another: puts the weight on one foot, lifts the other and brings it down where it is wanted.
+namespace tranfusion_app
+
+/// Where a foot goes when it is lifted on purpose.
+@derive(Copy) struct Going {
+    goal: Vec3
+    /// Where the foot looks when it leaves and when it lands, in radians.
+    yaw: [f32; 2]
+    takes: f32
+    /// Where the body should be falling to when it lands.
+    bears: Vec3
+    /// How far it goes round the other foot, in radians. 0 goes straight.
+    around: f32
+}
+
+
+
+/// How fast a body falls away from where it stands: it goes e times further in this many seconds.
+fn fall_time(height: f32) -> f32 { (height / GRAVITY).sqrt() }
+
+/// Begins what the waza asks of the feet and of the guard. Returns whether its clock has to wait.
+fn Judoka.walk(mut j: Judoka, s: Sense, falling: Vec3, height: f32, dt: f32) -> bool {
+    j.leans = .None
+    j.reaches = if j.step is .Some(step) && step.going is .Some(g) { .Some(g.goal) } else { .None }
+    let .Some(d) = j.doing.clone() else { return false }
+    let waits = false
+    for i in 0..d.waza.aims.len() {
+        let a = d.waza.aims[i]
+        if d.begun[i] || a.from > d.time { continue }
+        let takes = a.until - a.from
+        if a.part == .Face {
+            // It opens to the side of the back foot, which is where the hips look already.
+            let turn = (if j.leads_left { -a.much } else { a.much }) * PI / 180.0
+            // If no foot goes to another place, the one that was behind is in front when it looks back.
+            let swaps = a.much.abs() > 90.0
+            for b in d.waza.aims { if (b.part == .FrontFoot || b.part == .RearFoot) && b.how != .Pivots && b.from < a.until && b.until > a.from { swaps = false } }
+            j.turning = turn
+            j.change(turn, j.leads_left != swaps, takes)
+            for k in 0u64..2 {
+                let foot = if k == 0 { LEFT_FOOT } else { RIGHT_FOOT }
+                if j.pivots[k] is .Some(_) {
+                    let now = yaw_of(s.turn[foot])
+                    j.pivots[k] = .Some(Pivot { yaw: [now, near(j.dachi.toes(j.will_face(), j.leads_left, foot), now + turn)], takes })
+                }
+            }
+            d.begun[i] = true
+        } else if a.part == .Stance {
+            j.dachi = if a.dachi is .Some(x) { x } else { j.kamae }
+            j.is_kamae = a.dachi is .None
+            j.change(0.0, j.leads_left, takes)
+            d.begun[i] = true
+        } else if a.part == .FrontFoot || a.part == .RearFoot {
+            // The names of the feet are those of before a turn that begins now.
+            let is_front = a.part == .FrontFoot
+            let foot = if is_front == d.leads_left { LEFT_FOOT } else { RIGHT_FOOT }
+            let k: u64 = if foot == LEFT_FOOT { 0 } else { 1 }
+            let yaw = j.will_face()
+            let now = yaw_of(s.turn[foot])
+            if a.how == .Pivots {
+                // It stands on the ball of the foot, and turns when the guard does.
+                j.pivots[k] = .Some(Pivot { yaw: [now, now], takes })
+                d.begun[i] = true
+                continue
+            }
+            waits = true
+            if j.step is .Some(_) { break }
+            let other = if foot == LEFT_FOOT { RIGHT_FOOT } else { LEFT_FOOT }
+            let leads = if a.how == .Passes { foot == LEFT_FOOT } else { j.leads_left }
+            let (here, holds) = (flat(j.sole(s, foot)), flat(j.sole(s, other)))
+            let forward = j.dachi.forward(yaw, leads)
+            let is_first = (foot == LEFT_FOOT) == leads
+            let goal = if a.how == .Ahead { here.add(towards(yaw).scale(a.much)).add(towards(yaw + 0.5 * PI).scale(if leads { a.aside } else { -a.aside })) } else if is_first { holds.add(forward) } else { holds.sub(forward) }
+            let bears = goal.mix(holds, if is_first { 1.0 - j.dachi.weight } else { j.dachi.weight })
+            // The body falls away from the foot that holds it, so it has to begin a little towards where it goes.
+            let begins = holds.add(bears.sub(holds).scale((-takes / fall_time(height)).exp()))
+            // Low enough, too: a leg that lands straight stops the body instead of taking it.
+            let is_low = height < j.can_rise(s, holds.mix(goal, 0.3), [goal, holds]) + 0.015
+            let is_ready = falling.sub(begins).length() < j.skill.gait.ready && (is_low || d.waited > 0.5 * j.skill.gait.patience)
+            // A foot that leaves the mat by itself carries nothing any more.
+            let is_up = j.sole(s, foot).y > j.sole(s, other).y + 0.015
+            if !is_ready && !is_up && d.waited < j.skill.gait.patience {
+                j.leans = .Some(begins)
+                j.reaches = .Some(goal)
+                d.waited += dt
+                break
+            }
+            let around = if j.turning.abs() > 0.5 * PI {
+                let (a0, a1) = (here.sub(holds), goal.sub(holds))
+                near(a1.x.atan2(a1.z), a0.x.atan2(a0.z) + j.turning) - a0.x.atan2(a0.z)
+            } else { 0.0 }
+            let toes = near(j.dachi.toes(yaw, leads, foot), now + (if j.changing is .Some(_) { j.turning } else { 0.0 }))
+            j.step = .Some(Step { foot, from: j.sole(s, foot), turn: s.turn[foot], going: .Some(Going { goal, yaw: [now, toes], takes, bears, around }) })
+            j.pivots[k] = .None
+            if a.how == .Passes { j.change(0.0, leads, takes) }
+            d.begun[i] = true
+            d.waited = 0.0
+            waits = false
+        }
+    }
+    // The feet are named again when a step or a turn has ended.
+    if j.step is .None && j.changing is .None { d.leads_left = j.leads_left }
+    j.doing = .Some(d)
+    waits
+}
+
+/// How high the center of mass can be for both legs to reach their feet, when it is over `over`.
+fn Judoka.can_rise(j: Judoka, s: Sense, over: Vec3, feet: [Vec3; 2]) -> f32 {
+    let (hip, knee, ankle) = (s.joint[LEFT_FOOT - 2], s.joint[LEFT_FOOT - 1], s.joint[LEFT_FOOT])
+    let leg = (hip.sub(knee).length() + knee.sub(ankle).length()) * j.skill.gait.stretch
+    let far: f32 = 0.0
+    for p in feet { far = std.num.max(far, flat(p.sub(over)).length() - HIP) }
+    let above = s.center[PELVIS].y - 0.5 * (hip.y + s.joint[RIGHT_FOOT - 2].y)
+    let sole = ankle.y - j.sole(s, LEFT_FOOT).y
+    sole + std.num.max(leg * leg - far * far, 0.09f32).sqrt() + above
+}
+priv const HIP: f32 = 0.08
+
+/// Where the body should be falling to now, if a foot is going somewhere.
+fn Going.home(g: Going, holds: Vec3, time: f32, height: f32) -> Vec3 {
+    holds.add(g.bears.sub(holds).scale((-std.num.max(g.takes - time, 0.0f32) / fall_time(height)).exp()))
+}
+
+/// How the foot has to go faster, and to turn faster. `lands` is where the body will be falling to when it lands.
+fn Judoka.swing(j: Judoka, s: Sense, step: Step, g: Going, holds: Vec3, lands: Vec3, velocity: Vec3, floor: f32) -> (Vec3, Vec3) {
+    // If the body falls elsewhere, the foot goes with it.
+    let missed = flat(lands.sub(g.bears))
+    let far = missed.length()
+    let goal = if far > 0.05 { g.goal.add(missed.scale(std.num.min(far - 0.05, 0.25f32) / far)) } else { g.goal }
+    let at = j.sole(s, step.foot)
+    let rest = g.takes - step.time
+    let t = std.num.min(step.time / g.takes, 1.1f32)
+    let along = if g.around != 0.0 && rest > 0.08 {
+        // Round the other foot, a moment ahead of where it should be now.
+        let (a, b) = (flat(step.from).sub(holds), goal.sub(holds))
+        let (p, q) = (round_at(holds, a, b, g.around, ease(t)), round_at(holds, a, b, g.around, ease(t + 0.02 / g.takes)))
+        flat(p.sub(at)).scale(j.skill.gait.tracks * j.skill.gait.tracks).add(q.sub(p).scale(50.0).sub(flat(velocity)).scale(2.0 * j.skill.gait.tracks))
+    } else {
+        let left = std.num.max(rest, 0.05f32)
+        flat(goal.sub(at)).scale(6.0 / (left * left)).sub(flat(velocity).scale(4.0 / left))
+    }
+    let (high, rises, falls) = (floor + 4.0 * j.skill.gait.clears * t * (1.0 - t), 4.0 * j.skill.gait.clears * (1.0 - 2.0 * t) / g.takes, -8.0 * j.skill.gait.clears / (g.takes * g.takes))
+    let lifts = falls + (high - at.y) * j.skill.gait.tracks * j.skill.gait.tracks + (rises - velocity.y) * 2.0 * j.skill.gait.tracks
+    let turn = Turn.about(UP, g.yaw[0] + (g.yaw[1] - g.yaw[0]) * ease(t))
+    let rate = if t < 1.0 { (g.yaw[1] - g.yaw[0]) * 6.0 * t * (1.0 - t) / g.takes } else { 0.0 }
+    let turns = turn.mul(s.turn[step.foot].inverse()).vector().scale(j.skill.gait.tracks * j.skill.gait.tracks).add(vec3(0.0, rate, 0.0).sub(s.spin[step.foot]).scale(2.0 * j.skill.gait.tracks))
+    (vec3(along.x, lifts, along.z), turns)
+}
+
+priv fn round_at(center: Vec3, a: Vec3, b: Vec3, around: f32, x: f32) -> Vec3 {
+    center.add(towards(a.x.atan2(a.z) + around * x).scale(a.length() + (b.length() - a.length()) * x))
+}
+
+/// How a foot that pivots has to turn faster.
+fn Judoka.pivots_by(j: Judoka, p: Pivot, s: Sense, foot: u64) -> f32 {
+    let t = std.num.min(p.time / p.takes, 1.0f32)
+    let (goal, rate) = (p.yaw[0] + (p.yaw[1] - p.yaw[0]) * ease(t), (p.yaw[1] - p.yaw[0]) * 6.0 * t * (1.0 - t) / p.takes)
+    let now = near(yaw_of(s.turn[foot]), goal)
+    (goal - now) * j.skill.gait.tracks * j.skill.gait.tracks + (rate - s.spin[foot].y) * 2.0 * j.skill.gait.tracks
+}
+
+/// The numbers of going from one place to another.
+@derive(Copy, Show) struct Gait {
+    /// How hard it presses to bring its weight over a foot, and to fall as planned while the other goes.
+    leans: f32 = 4.785
+    follows: f32 = 9.243
+    /// Cycles per second of the height when a step needs another one, and the part of a straight leg that it dares to use.
+    stoops: f32 = 0.6
+    stretch: f32 = 0.9774
+    /// How near its weight has to be before it lifts a foot, in meters, and how many seconds it waits for that at most.
+    ready: f32 = 0.0256
+    patience: f32 = 0.3
+    /// How high the foot goes, and how fast it corrects its way, each second.
+    clears: f32 = 0.0247
+    tracks: f32 = 34.47
+    /// What matters, against the figure: the foot in the air, what moves the whole body, and how the feet share it.
+    swinging: f32 = 1.86
+    ground: f32 = 3.0
+    sharing: f32 = 0.1584
+    /// What a muscle or a foot has, and the range of a joint. Harder than this, the body shakes from one limit to another.
+    firmly: f32 = 14.85
+    bones: f32 = 1.008
+}
+
+const GAIT_NUMBERS: u64 = 13
+fn Gait.numbers(g: Gait) -> [f32; 13] { [g.leans, g.follows, g.stoops, g.stretch, g.ready, g.patience, g.clears, g.tracks, g.swinging, g.ground, g.sharing, g.firmly, g.bones] }
+fn Gait.from_list(x: Vec<f32>) -> Gait {
+    let least: [f32; 13] = [1.0, 1.2, 0.6, 0.9, 0.005, 0.3, 0.02, 15.0, 0.3, 3.0, 0.001, 2.0, 0.1]
+    let most: [f32; 13] = [12.0, 10.0, 4.0, 0.985, 0.05, 1.5, 0.1, 60.0, 60.0, 400.0, 3.0, 300.0, 50.0]
+    let v: [f32; 13] = [0.0; 13]
+    for i in 0..GAIT_NUMBERS { v[i] = std.num.clamp(x[i], least[i], most[i]) }
+    Gait { leans: v[0], follows: v[1], stoops: v[2], stretch: v[3], ready: v[4], patience: v[5], clears: v[6], tracks: v[7], swinging: v[8], ground: v[9], sharing: v[10], firmly: v[11], bones: v[12] }
+}
