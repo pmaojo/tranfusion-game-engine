@@ -89,6 +89,11 @@ fn read_waza(name: str, text: str) -> Waza fails { BadFile } {
             aim.much = number(words[next], line)?
             next += 1
         }
+        // The feet stay, and the one behind is in front when it looks to the other side.
+        if aim.part == .Face && next < words.len() && words[next] == "switches" {
+            aim.how = .Passes
+            next += 1
+        }
         if next + 1 < words.len() && words[next] == "arrives" {
             aim.arrives = number(words[next + 1], line)?
             next += 2
@@ -113,7 +118,8 @@ fn Waza.write(w: Waza) -> str {
         if is_fist { out = "$out ${match a.place { .Jodan => "jodan", .Chudan => "chudan", .Gedan => "gedan", .Hikite => "hikite" }}" }
         if a.part == .FrontFoot || a.part == .RearFoot {
             out = "$out ${match a.how { .Ahead => "ahead ${neat(a.much, CENTS)} aside ${neat(a.aside, CENTS)}", .ToGuard => "to guard", .Passes => "passes", .Pivots => "pivots" }}"
-        } else if a.part == .Stance { out = "$out guard" } else if a.part != .Guard && !(is_fist && a.place == .Hikite) { out = "$out ${neat(a.much, CENTS)}" }
+        } else if a.part == .Stance { out = "$out ${name_of(a.dachi)}" } else if a.part != .Guard && !(is_fist && a.place == .Hikite) { out = "$out ${neat(a.much, CENTS)}" }
+        if a.part == .Face && a.how == .Passes { out = "$out switches" }
         if a.arrives != 0.0 { out = "$out arrives ${neat(a.arrives, CENTS)}" }
         out = "$out\n"
     }

@@ -41,9 +41,21 @@ fn Input.key(mut i: Input, key: bgpu_window.Key, pressed: bool) -> bool {
     true
 }
 
-/// Who has to do what with this key, if it is one of theirs: W, S and D are for the first, and the arrows for the second.
+/// What this key asks for, among the ways of the scene, and of whom. The letters and the numbers are for the first, and the arrows for the second.
 priv fn step_of(key: bgpu_window.Key) -> Option<(u64, u64)> {
-    match key { .Char(87) => .Some((0, 0)), .Char(83) => .Some((0, 1)), .Char(68) => .Some((0, 2)), .Up => .Some((1, 0)), .Down => .Some((1, 1)), .Right => .Some((1, 2)), _ => .None }
+    match key {
+        .Char(87) => .Some((0, 0)),
+        .Char(83) => .Some((0, 1)),
+        .Char(68) => .Some((0, 2)),
+        .Char(65) => .Some((0, 3)),
+        .Char(81) => .Some((0, 4)),
+        .Up => .Some((1, 0)),
+        .Down => .Some((1, 1)),
+        .Right => .Some((1, 2)),
+        .Left => .Some((1, 3)),
+        .Char(c) => if c >= 49 && c <= 57 { .Some((0, WAYS.len() + (c - 49).to_u64())) } else { .None },
+        _ => .None,
+    }
 }
 
 /// 1 for the first, -1 for the second, and 0 for none or both.

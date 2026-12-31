@@ -29,11 +29,16 @@ fn Judoka.walk(mut j: Judoka, s: Sense, falling: Vec3, height: f32, dt: f32) -> 
         if d.begun[i] || a.from > d.time { continue }
         let takes = a.until - a.from
         if a.part == .Face {
+            // Nobody turns the guard with a foot in the air that was going elsewhere.
+            if j.step is .Some(_) {
+                waits = true
+                break
+            }
             // It opens to the side of the back foot, which is where the hips look already.
             let turn = (if j.leads_left { -a.much } else { a.much }) * PI / 180.0
             // If no foot goes to another place, the one that was behind is in front when it looks back.
-            let swaps = a.much.abs() > 90.0
-            for b in d.waza.aims { if (b.part == .FrontFoot || b.part == .RearFoot) && b.how != .Pivots && b.from < a.until && b.until > a.from { swaps = false } }
+            let swaps = a.much.abs() > 90.0 || a.how == .Passes
+            if a.how != .Passes { for b in d.waza.aims { if (b.part == .FrontFoot || b.part == .RearFoot) && b.how != .Pivots && b.from < a.until && b.until > a.from { swaps = false } } }
             j.turning = turn
             j.change(turn, j.leads_left != swaps, takes)
             for k in 0u64..2 {
@@ -97,8 +102,15 @@ fn Judoka.walk(mut j: Judoka, s: Sense, falling: Vec3, height: f32, dt: f32) -> 
             waits = false
         }
     }
-    // The feet are named again when a step or a turn has ended.
-    if j.step is .None && j.changing is .None { d.leads_left = j.leads_left }
+    // The feet are named again when a step or a turn has ended, with all the steps that go with it.
+    let turned: f32 = 0.0
+    for i in 0..d.waza.aims.len() { if d.begun[i] && d.waza.aims[i].part == .Face { turned = d.waza.aims[i].until } }
+    let is_done = j.step is .None && j.changing is .None
+    for i in 0..d.waza.aims.len() {
+        let a = d.waza.aims[i]
+        if (a.part == .FrontFoot || a.part == .RearFoot) && !d.begun[i] && a.from < turned { is_done = false }
+    }
+    if is_done { d.leads_left = j.leads_left }
     j.doing = .Some(d)
     waits
 }
@@ -150,10 +162,16 @@ priv fn round_at(center: Vec3, a: Vec3, b: Vec3, around: f32, x: f32) -> Vec3 {
     center.add(towards(a.x.atan2(a.z) + around * x).scale(a.length() + (b.length() - a.length()) * x))
 }
 
+/// How fast it should be turning now. The mat holds a foot that is still, so this has to be known before it turns.
+fn Pivot.rate(p: Pivot) -> f32 {
+    let t = std.num.min(p.time / p.takes, 1.0f32)
+    (p.yaw[1] - p.yaw[0]) * 6.0 * t * (1.0 - t) / p.takes
+}
+
 /// How a foot that pivots has to turn faster.
 fn Judoka.pivots_by(j: Judoka, p: Pivot, s: Sense, foot: u64) -> f32 {
     let t = std.num.min(p.time / p.takes, 1.0f32)
-    let (goal, rate) = (p.yaw[0] + (p.yaw[1] - p.yaw[0]) * ease(t), (p.yaw[1] - p.yaw[0]) * 6.0 * t * (1.0 - t) / p.takes)
+    let (goal, rate) = (p.yaw[0] + (p.yaw[1] - p.yaw[0]) * ease(t), p.rate())
     let now = near(yaw_of(s.turn[foot]), goal)
     (goal - now) * j.skill.gait.tracks * j.skill.gait.tracks + (rate - s.spin[foot].y) * 2.0 * j.skill.gait.tracks
 }

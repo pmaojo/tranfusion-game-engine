@@ -12,7 +12,7 @@ struct Scene {
     /// The thing that the keyboard moves.
     hero: Option<u64> = .None
     figures: Vec<Figure> = []
-    /// What the keys ask of the figures: ahead, back and a whole pace.
+    /// What the keys ask of the figures, in the order of `WAYS` and then of `KEPT`.
     ways: Vec<Waza> = []
     /// Whether the figures begin without strength.
     falls: bool = false
@@ -21,11 +21,22 @@ struct Scene {
     reach: f32 = 11.0
 }
 
+const WAYS: [str; 5] = ["tsugi-ashi", "tsugi-ashi-back", "ayumi-ashi", "tenkan", "tenkai"]
+/// The stances of the keys from 1 on.
+const KEPT: [str; 9] = ["guard", "zenkutsu", "kokutsu", "kiba", "neko-ashi", "sanchin", "fudo", "hachiji", "moto"]
+
+priv fn ways() -> Vec<Waza> needs { std.sys.Fs } fails { BadFile } {
+    let out: Vec<Waza> = []
+    for name in WAYS { out.push(waza_named(name)?) }
+    for name in KEPT { out.push(into_stance(name)?) }
+    out
+}
+
 /// Kenji and Ren in guard on the tatami.
 fn dojo() -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     Scene {
         things: tatami(), figures: fighters(FIGHTERS)?, reach: 5.5,
-        ways: [waza_named("tsugi-ashi")?, waza_named("tsugi-ashi-back")?, waza_named("ayumi-ashi")?],
+        ways: ways()?,
         camera: Camera { target: vec3(0.0, 0.9, 0.0), yaw: 0.0, pitch: 0.14, distance: 5.2 },
     }
 }

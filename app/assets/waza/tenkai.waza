@@ -1,4 +1,9 @@
-# Half a turn on the balls of both feet, without moving from the place.
-0.00-1.60  front foot pivots
-0.00-1.60  rear foot pivots
-0.20-1.60  face 180
+# Half a turn where it stands. The feet come round one after the other, and the one behind ends in front.
+0.00-0.80  stance hachiji
+0.00-0.80  face 90
+0.05-0.40  front foot to guard
+0.45-0.80  rear foot to guard
+0.95-1.75  stance guard
+0.95-1.75  face 90 switches
+1.00-1.35  front foot to guard
+1.40-1.75  rear foot to guard

@@ -26,6 +26,20 @@ fn dachi_named(name: str) -> Option<Dachi> {
     .None
 }
 
+const STANCES: [str; 16] = ["musubi", "heisoku", "heiko", "hachiji", "uchi-hachiji", "renoji", "teiji", "moto", "zenkutsu", "kokutsu", "neko-ashi", "sanchin", "hangetsu", "kiba", "fudo", "sochin"]
+
+/// The name of a stance, or guard.
+fn name_of(dachi: Option<Dachi>) -> str {
+    let .Some(d) = dachi else { return "guard" }
+    for name in STANCES { if dachi_named(name) is .Some(x) && x.ahead == d.ahead && x.beside == d.beside && x.front_out == d.front_out && x.rear_out == d.rear_out { return name } }
+    "guard"
+}
+
+test "a stance is written with its name" { provide { std.sys.Host } { for name in STANCES { assert into_stance(name)?.write().contains("stance $name\n") } } }
+
+/// How to go from any stance to another, or to the guard, a foot after the other.
+fn into_stance(name: str) -> Waza fails { BadFile } { read_waza(name, "0.00-0.90  stance $name\n0.05-0.45  front foot to guard\n0.50-0.90  rear foot to guard\n")? }
+
 /// Where an angle about the vertical looks.
 fn towards(yaw: f32) -> Vec3 { vec3(yaw.sin(), 0.0, yaw.cos()) }
 /// The angle about the vertical of where a segment looks.

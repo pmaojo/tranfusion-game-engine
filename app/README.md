@@ -24,7 +24,9 @@ esferas, la única con algo que mover con el teclado.
 | Arrastrar con el botón derecho | Desplaza la cámara |
 | Rueda | Acerca y aleja |
 | W, S, D | Kenji avanza en tsugi-ashi, retrocede, o anda en ayumi-ashi, mientras se mantenga la tecla |
-| Arriba, abajo, derecha | Lo mismo, Ren |
+| A, Q | Kenji da media vuelta en tenkan, o en tenkai |
+| Flechas | Lo mismo que W, S, D y A, Ren |
+| 1 a 9 | Kenji pasa a la guardia, zenkutsu, kokutsu, kiba, neko-ashi, sanchin, fudo, hachiji o moto |
 | E | Empuja a los luchadores hacia atrás por el pecho |
 | F | Los deja sin fuerza, y caen |
 | P, N | Pausa, y un paso cada vez en pausa |
@@ -32,7 +34,7 @@ esferas, la única con algo que mover con el teclado.
 | Escape | Sale |
 
 Pruebas: `blood test app`. Para ver un fotograma sin ventana, `./target/tranfusion-app shot salida.rgba 90` escribe los píxeles tras 90 pasos
-(1280 × 720, 4 bytes por píxel). Detrás puede ir la escena (`dojo`, `fall` o `laboratory`) y lo que hacen los dos: `shot salida.rgba 90 dojo ayumi-ashi`.
+(1280 × 720, 4 bytes por píxel). Detrás puede ir la escena (`dojo`, `fall` o `laboratory`) y lo que hacen los dos, un movimiento o una postura: `shot salida.rgba 200 dojo zenkutsu`.
 
 ## Los luchadores
 
@@ -81,14 +83,18 @@ Un movimiento se escribe como intención, no como una animación: qué parte va 
 ```
 
 Un pie puede ir `ahead` y `aside` unos metros, volver `to guard`, pasar al otro (`passes`) o girar sobre su bola (`pivots`). `face 180` gira la
-guardia y `stance zenkutsu` la cambia. Los tiempos son lo que se quiere: antes de levantar un pie, el luchador lleva el peso al otro y espera a
+guardia, `face 90 switches` hace que el pie de atrás quede delante, y `stance zenkutsu` cambia la postura. Las medias vueltas son dos cuartos,
+un pie cada vez: girar los dos sobre el tatami a la vez los tira. Los tiempos son lo que se quiere: antes de levantar un pie, el luchador lleva el peso al otro y espera a
 tenerlo ([walk.blood](walk.blood)). Las formas de las posturas están en [dachi.blood](dachi.blood).
 
 `./target/tranfusion-app walk 3 4` hace que cada uno repita tres veces los cuatro primeros y dice si se caen y cuánto se apartan de la guardia; con
 `walk 3 8`, también los giros. `./target/tranfusion-app stroll 1 7` practica los números del paso desde la semilla 1, en 7 rondas de unos 25 segundos.
 
-Los dos avanzan, retroceden y andan sin caerse. **Todavía no:** Kenji se cae a la tercera repetición de irimi, los dos se caen en todos los
-giros, y las posturas están escritas pero sin medir. El tsuki no se ha vuelto a practicar desde que cambió el equilibrio.
+`./target/tranfusion-app stances` mide las 16 posturas: entrar, sostenerla dos segundos y volver a la guardia. Los pies quedan a menos de 8 cm de
+donde se piden, y el peso y la altura, a menos del 2 %.
+
+Los dos avanzan, retroceden, andan, dan dos medias vueltas seguidas y sostienen las posturas. **Todavía no:** Kenji se cae en teiji, en
+irimi-tenkan, a la tercera repetición de irimi y al volver de musubi, heisoku y neko-ashi, y los dos se caen a la tercera de kaiten. El tsuki no se ha vuelto a practicar desde que cambió el equilibrio.
 
 ## Datos para el movimiento
 

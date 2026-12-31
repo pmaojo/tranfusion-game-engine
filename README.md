@@ -15,8 +15,10 @@ sigue siendo la jugable hasta que esta la iguale.
   - [x] **En pie:** aguanta en guardia solo con los pies, resiste empujones y da un paso si hace falta.
   - [ ] **Posturas, desplazamientos y giros:** la base de todo lo demás.
     - [x] Tsugi-ashi hacia delante y hacia atrás, y ayumi-ashi, seguidos y sin caerse.
-    - [ ] Irimi, tenkai, tenkan, irimi-tenkan y kaiten.
-    - [ ] Zenkutsu, kokutsu, kiba, neko-ashi y las demás posturas.
+    - [x] Medias vueltas en tenkai y en tenkan.
+    - [ ] Irimi, irimi-tenkan y kaiten: salen, pero aún se caen al repetirlos.
+    - [x] 16 posturas, entre ellas zenkutsu, kokutsu, kiba, neko-ashi, sanchin y fudo.
+    - [ ] Kosa, tsuru-ashi y kake.
   - [ ] **Tsuki:** escrito como intención, con la fuerza desde el suelo.
   - [ ] **Parada:** el rival ve el golpe, reacciona con retraso humano y lo desvía por contacto.
 - [ ] **4. Combate jugable:** agarres del judogi que se tensan y resbalan, derribos y caídas, reglas y rival.
