@@ -1,0 +1,133 @@
+/// How hard it is to throw someone down: pushes from every side, some soft and some hard.
+namespace tranfusion_app
+
+const SIDES: u64 = 12
+/// Newtons for each kilogram, during a fifth of a second.
+const FORCES: [f32; 5] = [2.0, 3.0, 4.0, 5.0, 6.0]
+
+/// What was left of someone after a push.
+@derive(Copy) struct Shoved {
+    stands: bool
+    /// Meters from where the front foot should be, seen from the back one.
+    feet_off: f32
+    /// Of the center of mass at the end, in meters per second, and how far it went, in meters.
+    speed: f32
+    went: f32
+}
+
+/// Pushes someone alone on a mat, `side` twelfths of a turn to the left of where they look, and gives them some seconds.
+fn try_shove(figure: Figure, skill: Skill, side: f32, force: f32, seconds: f32) -> Shoved fails { bbox3d.WorldError } {
+    let world = bbox3d.World.new(bbox3d.WorldDef { gravity: .{ y: -9.81 } })?
+    let mat = world.create_body(bbox3d.BodyDef { position: bbox3d.Pos.new(0.0, -0.5, 0.0) })?
+    let _ = world.create_hull(mat, .{}, bbox3d.Hull.from_box(20.0, 0.5, 20.0))?
+    let people: Vec<Judoka> = [Judoka.new(mut world, figure)?]
+    people[0].skill = skill
+    let head = people[0].now[HEAD].at.y
+    for _ in 0..24 { step_with(mut world, mut people)? }
+    let from = people[0].sense(world)?.center[PELVIS]
+    people[0].push(towards(people[0].facing + side * 2.0 * PI / SIDES.to_f32()).scale(force * people[0].kilograms))
+    for _ in 0..(seconds * 60.0).to_u64() {
+        step_with(mut world, mut people)?
+        if people[0].now[HEAD].at.y < 0.6 * head { return Shoved { stands: false, feet_off: 1.0, speed: 1.0, went: 1.0 } }
+    }
+    let j = people[0].clone()
+    let s = j.sense(world)?
+    let (l, r) = (flat(j.sole(s, LEFT_FOOT)), flat(j.sole(s, RIGHT_FOOT)))
+    let forward = if j.leads_left { l.sub(r) } else { r.sub(l) }
+    Shoved {
+        stands: true, feet_off: forward.sub(j.dachi.forward(j.facing, j.leads_left)).length(), speed: s.velocity.length(), went: flat(s.center[PELVIS].sub(from)).length(),
+    }
+}
+
+/// Says how many of the pushes each one takes.
+fn shove_all(skill: Skill) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    for f in fighters(FIGHTERS)? {
+        say("${f.kilograms} kg, a digit for each push that they take, from ahead and round to the left")?
+        for force in FORCES {
+            let (row, up, off): (str, u64, f32) = ("", 0, 0.0)
+            for i in 0..SIDES {
+                let o = try_shove(f, skill, i.to_f32(), force, 4.0)?
+                row = "$row${if o.stands { "1" } else { "." }}"
+                if o.stands {
+                    up += 1
+                    off += o.feet_off
+                }
+            }
+            say("  $force N/kg: $row $up of $SIDES, feet ${if up > 0 { off / up.to_f32() } else { 0.0 }} m off on average")?
+        }
+    }
+}
+
+/// Centimeters ahead and to the left.
+priv fn seen(d: Vec3, yaw: f32) -> str { "${(d.dot(towards(yaw)) * 100.0).round()},${(d.dot(towards(yaw + 0.5 * PI)) * 100.0).round()}" }
+
+/// Tells how someone takes a push, each fifteenth of a second: centimeters ahead and to the left of where the body was.
+fn tell_shove(who: u64, side: f32, force: f32) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    let figure = fighters(FIGHTERS)?[std.num.min(who, 1)].clone()
+    let world = bbox3d.World.new(bbox3d.WorldDef { gravity: .{ y: -9.81 } })?
+    let mat = world.create_body(bbox3d.BodyDef { position: bbox3d.Pos.new(0.0, -0.5, 0.0) })?
+    let _ = world.create_hull(mat, .{}, bbox3d.Hull.from_box(20.0, 0.5, 20.0))?
+    let people: Vec<Judoka> = [Judoka.new(mut world, figure)?]
+    for _ in 0..24 { step_with(mut world, mut people)? }
+    let yaw = people[0].facing
+    let from = people[0].sense(world)?.center[PELVIS]
+    people[0].push(towards(yaw + side * 2.0 * PI / SIDES.to_f32()).scale(force * people[0].kilograms))
+    for i in 0u64..150 {
+        if i % 4 == 0 {
+            let j = people[0].clone()
+            let s = j.sense(world)?
+            let falls = s.center[PELVIS].add(s.velocity.scale(fall_time(s.center[PELVIS].y)))
+            let tilt = s.turn[PELVIS].apply(UP).y.acos() * 180.0 / PI
+            let (l, r) = (j.sole(s, LEFT_FOOT), j.sole(s, RIGHT_FOOT))
+            let moves = if j.step is .Some(x) { "${if x.foot == LEFT_FOOT { "L" } else { "R" }} ${(x.time * 100.0).round()}" } else { "-" }
+            say("$i: center ${seen(s.center[PELVIS].sub(from), yaw)} high ${(s.center[PELVIS].y * 100.0).round()} falls ${seen(falls.sub(from), yaw)} | L ${seen(l.sub(from), yaw)} up ${(l.y * 100.0).round()} | R ${seen(r.sub(from), yaw)} up ${(r.y * 100.0).round()} | step $moves tilt ${tilt.round()}")?
+        }
+        step_with(mut world, mut people)?
+        if people[0].now[HEAD].at.y < 0.8 { break }
+    }
+}
+
+/// How badly someone does with these numbers: pushes from sides that change with `done`, and some ways of moving.
+priv fn toughness(people: [Figure], ways: [Waza], skill: Skill, done: f32) -> f32 fails { bbox3d.WorldError } {
+    let sum: f32 = 0.0
+    for who in 0..people.len() {
+        for i in 0u64..14 {
+            // Spread evenly, and never the same in two rounds.
+            let side = (i.to_f32() + 0.5 * who.to_f32() + 7.3 * done) * SIDES.to_f32() / 14.0
+            let force = 2.4 + 0.8 * (i * 3 % 5).to_f32()
+            let o = try_shove(people[who], skill, side, force, 3.5)?
+            sum += if o.stands { 0.6 * std.num.min(o.feet_off, 1.0f32) + 0.4 * std.num.min(o.speed, 1.0f32) + 0.15 * o.went } else { 3.0 }
+        }
+        for i in 0..ways.len() {
+            let p = try_paces(people[who], ways[i], 1, skill, 1 + ((done * 40.0).to_u64() + i) % (NUDGES - 1))?
+            sum += if p.stands { 0.3 * p.seconds + 2.0 * std.num.min(p.feet_off, 0.5f32) + 0.01 * std.num.min(p.hips_off, 60.0f32) } else { 5.0 }
+        }
+    }
+    sum
+}
+
+/// Both practise not falling. Says the numbers with which they do it best.
+fn learn_to_hold(seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile } {
+    let (people, ways): (Vec<Figure>, Vec<Waza>) = (fighters(FIGHTERS)?, [])
+    for name in ["tsugi-ashi", "ayumi-ashi", "tenkan"] { ways.push(waza_named(name)?) }
+    let (middle, spread): (Vec<f32>, Vec<f32>) = ([], [])
+    for x in (Skill {}).numbers() {
+        middle.push(x)
+        spread.push(x.abs() * 0.2 + 0.005)
+    }
+    for x in (Gait {}).numbers() {
+        middle.push(x)
+        spread.push(x * 0.12)
+    }
+    spread[SKILL_NUMBERS + 3] = 0.015
+    let (best, least) = search(middle, spread, seed, rounds, 24, { x: Vec<f32>, done: f32 =>
+        try { toughness(people, ways, both_skills(x), done)? } catch { why => as_bad_as_it_gets(why) }
+    })
+    say("$least: ${both_skills(best)}")?
+}
+
+priv fn both_skills(x: Vec<f32>) -> Skill {
+    let gait: Vec<f32> = []
+    for i in 0..GAIT_NUMBERS { gait.push(x[SKILL_NUMBERS + i]) }
+    Skill { gait: Gait.from_list(gait), ..Skill.from_list(x) }
+}

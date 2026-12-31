@@ -26,6 +26,8 @@ namespace tranfusion_app
     moves: Vec3
     turns: Vec3
     is_up: bool = false
+    /// What it matters in the air, against the figure.
+    matters: f32 = 1.0
     /// Half of what it dares to press of the sole, across and along, and where the foot looks.
     half: Vec3
     turn: Turn
@@ -116,7 +118,7 @@ fn Judoka.efforts(j: Judoka, s: Sense, ways: Vec<Freedom>, feet: Vec<Footing>, p
         right[a] += (k * ways[a].wanted).to_f64()
     }
     for f in feet {
-        let matters = (if f.is_up { j.skill.gait.swinging } else { FEET }) * j.kilograms
+        let matters = (if f.is_up { f.matters } else { FEET }) * j.kilograms
         for (axis, moves, turns) in [(vec3(1.0, 0.0, 0.0), f.moves.x, f.turns.x), (vec3(0.0, 1.0, 0.0), f.moves.y, f.turns.y), (vec3(0.0, 0.0, 1.0), f.moves.z, f.turns.z)] {
             for a in 0..n { row[a] = if after[a * count + f.foot] { ways[a].moves(f.sole).dot(axis) } else { 0.0 } }
             ask(mut left, mut right, row, moves, matters)

@@ -35,18 +35,21 @@ struct Stance {
     sole: f32 = 1.0000
     /// It takes a step when it falls this far beyond where it dares to press, in meters.
     margin: f32 = 0.0481
-    /// Seconds that a step lasts, how high the foot goes, and cycles per second of the foot around its way.
+    /// Seconds that a step to stop a fall lasts, and how high the foot goes.
     swing: f32 = 0.2662
-    clears: f32 = 0.1143
+    clears: f32 = 0.0400
     /// It lands farther than the body falls, by this.
-    beyond: f32 = 1.4578
-    /// The part of the width of the guard to which it brings a foot back.
-    gather: f32 = 0.5650
-    reach: f32 = 1.2821
+    beyond: f32 = 1.3000
+    /// How much it minds that the foot that goes carries weight, when it chooses one, in meters.
+    load: f32 = 0.3000
+    /// Cycles per second of the height while a foot goes to stop a fall.
+    crouches: f32 = 1.5000
+    /// What that foot matters against the figure.
+    hurries: f32 = 4.0000
 }
 
 fn Skill.from_list(x: Vec<f32>) -> Skill {
-    let v: [f32; 16] = [0.0; 16]
+    let v: [f32; 17] = [0.0; 17]
     for i in 0..SKILL_NUMBERS { v[i] = x[i] }
     Skill.from_numbers(v)
 }
@@ -61,19 +64,19 @@ fn Skill.from_list(x: Vec<f32>) -> Skill {
     going: Option<Going> = .None
 }
 
-const SKILL_NUMBERS: u64 = 16
-const LEAST: [f32; 16] = [0.1, 0.5, 0.4, 0.4, 0.5, 0.5, 0.1, 0.3, 0.0, 0.3, -0.05, 0.16, 0.03, 1.0, 0.8, 0.3]
-const MOST: [f32; 16] = [3.0, 1.6, 4.0, 5.0, 6.0, 6.0, 4.0, 2.5, 0.2, 1.0, 0.2, 0.5, 0.2, 10.0, 1.5, 1.0]
+const SKILL_NUMBERS: u64 = 17
+const LEAST: [f32; 17] = [0.1, 0.5, 0.4, 0.4, 0.5, 0.5, 0.1, 0.3, 0.0, 0.3, -0.05, 0.16, 0.02, 0.4, 0.9, 0.0, 0.5]
+const MOST: [f32; 17] = [3.0, 1.6, 4.0, 5.0, 6.0, 6.0, 4.0, 2.5, 0.2, 1.0, 0.2, 0.4, 0.1, 4.0, 1.6, 1.0, 60.0]
 
-fn Skill.numbers(k: Skill) -> [f32; 16] {
-    [k.back, k.ahead, k.height, k.pelvis, k.trunk, k.arms, k.legs, k.calm, k.tone, k.sole, k.margin, k.swing, k.clears, k.reach, k.beyond, k.gather]
+fn Skill.numbers(k: Skill) -> [f32; 17] {
+    [k.back, k.ahead, k.height, k.pelvis, k.trunk, k.arms, k.legs, k.calm, k.tone, k.sole, k.margin, k.swing, k.clears, k.crouches, k.beyond, k.load, k.hurries]
 }
 
 /// Each number is kept where it makes sense.
-fn Skill.from_numbers(x: [f32; 16]) -> Skill {
+fn Skill.from_numbers(x: [f32; 17]) -> Skill {
     let v = x
     for i in 0..SKILL_NUMBERS { v[i] = std.num.clamp(v[i], LEAST[i], MOST[i]) }
-    Skill { back: v[0], ahead: v[1], height: v[2], pelvis: v[3], trunk: v[4], arms: v[5], legs: v[6], calm: v[7], tone: v[8], sole: v[9], margin: v[10], swing: v[11], clears: v[12], reach: v[13], beyond: v[14], gather: v[15] }
+    Skill { back: v[0], ahead: v[1], height: v[2], pelvis: v[3], trunk: v[4], arms: v[5], legs: v[6], calm: v[7], tone: v[8], sole: v[9], margin: v[10], swing: v[11], clears: v[12], crouches: v[13], beyond: v[14], load: v[15], hurries: v[16] }
 }
 
 /// How fast a foot that slides is stopped, each second.
@@ -88,7 +91,7 @@ priv const NEAR: f32 = 0.8
 
 const LEFT_FOOT: u64 = 9
 const RIGHT_FOOT: u64 = 15
-priv const GRAVITY: f32 = 9.81
+const GRAVITY: f32 = 9.81
 
 /// How the body is and moves now. A segment is after its parent.
 struct Sense {
@@ -202,7 +205,7 @@ fn Judoka.stance(j: Judoka, w: bbox3d.World) -> Stance fails { bbox3d.WorldError
 fn flat(v: Vec3) -> Vec3 { vec3(v.x, 0.0, v.z) }
 
 /// The nearest point to `p` that a foot dares to press.
-priv fn Judoka.under(j: Judoka, s: Sense, foot: u64, p: Vec3, dares: f32) -> Vec3 {
+fn Judoka.under(j: Judoka, s: Sense, foot: u64, p: Vec3, dares: f32) -> Vec3 {
     let (middle, turn) = (j.sole(s, foot), s.turn[foot])
     let half = j.soles[if foot == LEFT_FOOT { 0u64 } else { 1u64 }].half
     let local = turn.inverse().apply(flat(p.sub(middle)))
@@ -210,13 +213,14 @@ priv fn Judoka.under(j: Judoka, s: Sense, foot: u64, p: Vec3, dares: f32) -> Vec
 }
 
 /// Begins a step if the feet are not enough, and ends the one that there is when its foot is down.
-priv fn Judoka.mind_feet(mut j: Judoka, w: bbox3d.World, s: Sense, falling: Vec3, short: f32, floor: f32, dt: f32) fails { bbox3d.WorldError } {
+priv fn Judoka.mind_feet(mut j: Judoka, w: bbox3d.World, s: Sense, falling: Vec3, truly: Vec3, height: f32, short: f32, floor: f32, dt: f32) fails { bbox3d.WorldError } {
     if j.step is .Some(step) {
         let on = Step { time: step.time + dt, ..step }
         let takes = if step.going is .Some(g) { g.takes } else { j.skill.swing }
+        let is_catch = step.going is .Some(g) && g.catches
         let is_down = on.time > 0.6 * takes && j.sole(s, step.foot).y < floor + 0.01
-        j.step = if is_down || on.time > 1.5 * takes { .None } else { .Some(on) }
-        if j.step is .None { j.settle(w, step.going is .None)? }
+        j.step = if is_down || on.time > (if is_catch { 3.0 } else { 1.5 }) * takes { .None } else { .Some(on) }
+        if j.step is .None { j.settle(w, is_catch)? } else { j.keep_catching(s, truly, height) }
         return
     }
     let (l, r) = (j.sole(s, LEFT_FOOT), j.sole(s, RIGHT_FOOT))
@@ -225,9 +229,9 @@ priv fn Judoka.mind_feet(mut j: Judoka, w: bbox3d.World, s: Sense, falling: Vec3
     // Who is about to lift a foot on purpose does not mind that it is light.
     let is_calm = short <= j.skill.margin * (if j.leans is .Some(_) { 2.0 } else { 1.0 })
     if (is_calm && (!is_up || j.leans is .Some(_))) || s.center[PELVIS].y < 0.5 { return }
-    // The foot that is up already, or else the one that carries less, is the one that can go.
-    let foot = if is_up { if l.y > r.y { LEFT_FOOT } else { RIGHT_FOOT } } else if flat(falling.sub(l)).length() > flat(falling.sub(r)).length() { LEFT_FOOT } else { RIGHT_FOOT }
-    j.step = .Some(Step { foot, from: j.sole(s, foot), turn: s.turn[foot] })
+    // It drops what it was doing.
+    j.doing = .None
+    j.catch_fall(s, truly, height, if is_up { .Some(if l.y > r.y { LEFT_FOOT } else { RIGHT_FOOT }) } else { .None })
 }
 
 /// The legs keep the stance that the step left.
@@ -242,7 +246,7 @@ priv fn Judoka.settle(mut j: Judoka, w: bbox3d.World, is_new: bool) fails { bbox
 /// Asks each muscle for what keeps the stance, if there is one.
 fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbox3d.WorldError } {
     j.keep_changing(s, dt)
-    j.rested = if j.doing is .Some(_) || j.changing is .Some(_) || j.step is .Some(_) { 0.0 } else { j.rested + dt }
+    j.rested = if j.doing is .Some(_) || j.changing is .Some(_) || j.step is .Some(_) || j.leap is .Some(_) { 0.0 } else { j.rested + dt }
     let .Some(stance) = j.stance.clone() else { return }
     let k = j.skill
     let n = j.segments.len()
@@ -256,7 +260,10 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     let falling = flat(com).add(flat(s.velocity).scale(k.ahead * (height / GRAVITY).sqrt()))
     // The same without looking further ahead than it falls: what a step on purpose goes by.
     let truly = flat(com).add(flat(s.velocity).scale((height / GRAVITY).sqrt()))
+    j.keep_leaping(s, dt)
     let waits = j.walk(s, truly, height, dt)
+    let leap = j.leap
+    let is_flying = leap is .Some(p) && p.phase == .Flies
     stance = j.stance.clone() ?? stance
     let home = if j.leans is .Some(p) { p } else { flat(r.add(l.sub(r).scale(j.left_share(stance)))) }
     // The ground has to be pressed beyond it, to push it back.
@@ -264,8 +271,13 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     if j.step is .Some(step) && step.going is .Some(g) {
         // It lets itself fall as planned: pressing the middle of the sole does that, and only what is off has to be pushed back.
         let holds = flat(if step.foot == LEFT_FOOT { r } else { l })
-        home = g.home(holds, step.time, height)
-        press = holds.add(truly.sub(home).scale(k.gait.follows))
+        if g.catches {
+            // All that the sole can do against the fall.
+            press = holds.add(truly.sub(holds).scale(1.0 + k.back))
+        } else {
+            home = g.home(holds, step.time, height)
+            press = holds.add(truly.sub(home).scale(k.gait.follows))
+        }
     }
     let across = flat(l.sub(r))
     let on_left = std.num.clamp(press.sub(flat(r)).dot(across) / std.num.max(across.dot(across), 0.0001f32), 0.0f32, 1.0f32)
@@ -274,7 +286,7 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     let near = if between > 0.5 { LEFT_FOOT } else { RIGHT_FOOT }
     let middle = j.sole(s, near)
     let short = flat(off_line.add(middle).sub(j.under(s, near, off_line.add(middle), k.sole))).length()
-    j.mind_feet(w, s, falling, short, floor, dt)?
+    if leap is .None || (leap is .Some(p) && p.phase == .Lands) { j.mind_feet(w, s, falling, truly, height, short, floor, dt)? }
     // A foot in the air carries nothing.
     if j.step is .Some(step) { on_left = if step.foot == LEFT_FOOT { 0.0 } else { 1.0 } }
     off_line = press.sub(flat(r).add(across.scale(on_left)))
@@ -286,15 +298,30 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
         let holds = if j.step is .Some(step) { if step.foot == LEFT_FOOT { r } else { l } } else if flat(l.sub(home)).length() < flat(r.sub(home)).length() { l } else { r }
         let over = if j.step is .Some(_) { flat(com).mix(goal, 0.2) } else { flat(holds).mix(goal, 0.3) }
         limit = std.num.min(limit, j.can_rise(s, over, [goal, holds]))
-        lift = 2.0 * PI * k.gait.stoops
+        lift = 2.0 * PI * (if j.step is .Some(step) && step.going is .Some(g) && g.catches { k.crouches } else { k.gait.stoops })
     }
-    let up = std.num.clamp(GRAVITY + lift * lift * (std.num.min(stance.height, limit) - height) - 2.0 * lift * s.velocity.y, 0.3f32 * GRAVITY, 1.8f32 * GRAVITY) * j.kilograms
+    let rises = std.num.clamp(GRAVITY + lift * lift * (std.num.min(stance.height, limit) - height) - 2.0 * lift * s.velocity.y, 0.3f32 * GRAVITY, 1.8f32 * GRAVITY) 
+    if leap is .Some(p) && !is_flying {
+        let lifts = p.lifts(height, s.velocity.y, std.num.min(stance.height, limit), limit)
+        rises = GRAVITY + lifts
+        if p.phase == .Pushes {
+            press = p.presses(s, height, lifts)
+            on_left = std.num.clamp(press.sub(flat(r)).dot(across) / std.num.max(across.dot(across), 0.0001f32), 0.0f32, 1.0f32)
+            off_line = press.sub(flat(r).add(across.scale(on_left)))
+        }
+    }
+    let up = rises * j.kilograms
 
     // What the ground gives through each foot. Both push along the line from where they press to the center.
     let still = vec3(0.0, 0.0, 0.0)
     let feet: Vec<Footing> = []
     for (foot, share, center) in [(LEFT_FOOT, on_left, l), (RIGHT_FOOT, 1.0 - on_left, r)] {
         if j.step is .Some(step) && step.foot == foot { continue }
+        if is_flying {
+            let (moves, turns) = j.lands_with(s, foot, ours(w.body_linear_velocity(j.bodies[foot])?), stance.height + 0.03, j.left_share(stance))
+            feet.push(Footing { foot, sole: j.sole(s, foot), force: still, at: center, share: 0.0, moves, turns, is_up: true, matters: 6.0, half: still, turn: s.turn[foot] })
+            continue
+        }
         let at = j.under(s, foot, center.add(off_line), k.sole)
         let pull = flat(com.sub(press_point(l, r, on_left, at, center))).scale(up * share / height)
         let slides = ours(w.body_linear_velocity(j.bodies[foot])?)
@@ -312,41 +339,18 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     }
 
     if j.step is .Some(step) {
-        // The foot goes to where the body will be falling when it lands, seen from the foot that holds it.
         let (foot, other) = (step.foot, if step.foot == LEFT_FOOT { RIGHT_FOOT } else { LEFT_FOOT })
-        let holds = flat(j.under(s, other, falling, k.sole))
-        let left = std.num.max((if step.going is .Some(g) { g.takes } else { k.swing }) - step.time, 0.0f32)
-        let lands = holds.add(falling.sub(holds).scale((left * (GRAVITY / height).sqrt()).exp() * k.beyond))
-        // Not across the other leg, nor further than legs go.
-        let side = flat(s.turn[PELVIS].apply(vec3(if foot == LEFT_FOOT { 1.0 } else { -1.0 }, 0.0, 0.0))).normalize()
-        let from_other = lands.sub(flat(j.sole(s, other)))
-        let beside = from_other.dot(side)
-        if beside < 0.16 { from_other = from_other.add(side.scale(0.16 - beside)) }
-        if from_other.length() > 0.8 { from_other = from_other.scale(0.8 / from_other.length()) }
-        // If the other foot is enough, back to the guard.
-        if flat(falling.sub(holds)).length() < 0.02 { from_other = stance.apart.scale(if foot == LEFT_FOOT { k.gather } else { -k.gather }) }
-        let goal = flat(j.sole(s, other)).add(from_other)
-
         let at = j.sole(s, foot)
         let velocity = ours(w.body_linear_velocity(j.bodies[foot])?)
-        // Along the mat, what brings it there in the time that is left, and stops it there.
-        let rest = std.num.max(left, 0.06f32)
-        let along = flat(goal.sub(at)).scale(6.0 / (rest * rest)).sub(flat(velocity).scale(4.0 / rest))
-        // Up and down as a stone goes, a little into the mat so that it lands.
-        let t = std.num.min(step.time / k.swing, 1.1f32)
-        let rate = 2.0 * PI * k.reach
-        let (high, rises, falls) = (floor + 4.0 * k.clears * t * (1.0 - t), 4.0 * k.clears * (1.0 - 2.0 * t) / k.swing, -8.0 * k.clears / (k.swing * k.swing))
-        let lifts = falls + (high - at.y) * rate * rate + (rises - velocity.y) * 2.0 * rate
-        // Flat, and turned as it was.
-        let tilt = step.turn.mul(s.turn[foot].inverse()).vector()
-        let (moves, turns) = (vec3(along.x, lifts, along.z), tilt.scale(rate * rate).sub(s.spin[foot].scale(2.0 * rate)))
+        let (moves, turns) = (still, still)
         if step.going is .Some(g) {
+            let left = std.num.max(g.takes - step.time, 0.0f32)
             let will = flat(j.sole(s, other)).add(truly.sub(flat(j.sole(s, other))).scale((left * (GRAVITY / height).sqrt()).exp()))
             let swung = j.swing(s, step, g, flat(j.sole(s, other)), will, velocity, floor)
             moves = swung.0
             turns = swung.1
         }
-        feet.push(Footing { foot, sole: at, force: still, at, share: 0.0, moves, turns, is_up: true, half: still, turn: s.turn[foot] })
+        feet.push(Footing { foot, sole: at, force: still, at, share: 0.0, moves, turns, is_up: true, matters: if step.going is .Some(g) && g.catches { k.hurries } else { k.gait.swinging }, half: still, turn: s.turn[foot] })
     }
 
     // The pelvis stays level, and each joint comes to its place.
@@ -374,7 +378,7 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     if j.doing.clone() is .Some(d) {
         pulls = j.intend(w, s, d, stance, mut ways, mut feet)?
         if !waits { d.time += dt }
-        j.doing = if d.is_over() && j.step is .None && !waits { .None } else { .Some(d) }
+        j.doing = if d.is_over() && j.step is .None && j.leap is .None && !waits { .None } else { .Some(d) }
     }
     let limits: Vec<(f32, f32)> = Vec.filled(6, (0.0, 0.0))
     let room: Vec<(f32, f32)> = Vec.filled(6, (0.0, 0.0))

@@ -23,6 +23,16 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
                 std.sys.Fs.write(std.sys.Env.arg(1) ?? "shot.rgba", shot(scene_named(std.sys.Env.arg(3) ?? "")?, steps, if std.sys.Env.arg(4) is .Some(name) { .Some(if dachi_named(name) is .Some(_) { into_stance(name)? } else { waza_named(name)? }) } else { .None })?)?
             } else if what == "measure" {
                 measure(.{})?
+            } else if what == "shoves" {
+                shove_all(.{})?
+            } else if what == "shove" {
+                tell_shove(number_at(1, "0")?, number_at(2, "6")?.to_f32(), number_at(3, "3")?.to_f32())?
+            } else if what == "harden" {
+                learn_to_hold(number_at(1, "1")?, number_at(2, "8")?)?
+            } else if what == "jumps" {
+                jump_all()?
+            } else if what == "jump" {
+                let _ = try_jump(fighters(FIGHTERS)?[std.num.min(number_at(1, "0")?, 1)], waza_named(std.sys.Env.arg(2) ?? "jump")?, 1, .{}, 0, true)?
             } else if what == "learn" {
                 learn(number_at(1, "1")?, number_at(2, "20")?)?
             } else if what == "compare" {

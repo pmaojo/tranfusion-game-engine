@@ -1,0 +1,69 @@
+/// Not falling: which foot goes to stop the body, where it lands, and how someone comes back to their guard afterwards.
+namespace tranfusion_app
+
+/// How far a foot can go from the other, in meters, and how near it can pass.
+priv const LONGEST: f32 = 0.95
+priv const NEAREST: f32 = 0.22
+/// Feet that are further than this from the guard come back to it, after these seconds.
+priv const ASTRAY: f32 = 0.12
+priv const WAITS: f32 = 0.2
+
+/// Where a foot has to land to stop the body, if it lands in `rest` seconds while the other one holds, and how bad that is.
+priv fn Judoka.catch_at(j: Judoka, s: Sense, foot: u64, truly: Vec3, height: f32, rest: f32) -> (Vec3, Vec3, f32) {
+    let other = if foot == LEFT_FOOT { RIGHT_FOOT } else { LEFT_FOOT }
+    let middle = flat(j.sole(s, other))
+    let holds = flat(j.under(s, other, truly, j.skill.sole))
+    let falls = holds.add(truly.sub(holds).scale((rest / fall_time(height)).exp()))
+    let far = holds.add(falls.sub(holds).scale(j.skill.beyond)).sub(middle)
+    // To the side of the leg that goes, or else well ahead of the other or behind it.
+    let side = flat(s.turn[PELVIS].apply(vec3(if foot == LEFT_FOOT { 1.0 } else { -1.0 }, 0.0, 0.0))).normalize()
+    let beside = far.dot(side)
+    let passes = far.sub(side.scale(beside)).length()
+    let least = if passes > 0.3 { 0.04f32 } else { NEAREST }
+    let crossed = std.num.max(least - beside, 0.0f32)
+    far = far.add(side.scale(crossed))
+    let long = far.length()
+    if long > LONGEST { far = far.scale(LONGEST / long) }
+    (middle.add(far), falls, crossed * 2.0 + std.num.max(long - 0.7, 0.0f32))
+}
+
+/// Begins a step to stop a fall with the foot that does it best. One that is in the air already is the one that goes.
+fn Judoka.catch_fall(mut j: Judoka, s: Sense, truly: Vec3, height: f32, up: Option<u64>) {
+    let takes = j.skill.swing
+    let (l, r) = (flat(j.sole(s, LEFT_FOOT)), flat(j.sole(s, RIGHT_FOOT)))
+    let across = l.sub(r)
+    let on_left = std.num.clamp(flat(truly).sub(r).dot(across) / std.num.max(across.dot(across), 0.0001f32), 0.0f32, 1.0f32)
+    let foot = if up is .Some(f) { f } else {
+        // A foot that carries the body takes longer to leave the mat.
+        let (a, b) = (j.catch_at(s, LEFT_FOOT, truly, height, takes).2 + j.skill.load * on_left, j.catch_at(s, RIGHT_FOOT, truly, height, takes).2 + j.skill.load * (1.0 - on_left))
+        if a < b { LEFT_FOOT } else { RIGHT_FOOT }
+    }
+    let (goal, bears, _) = j.catch_at(s, foot, truly, height, takes)
+    let now = yaw_of(s.turn[foot])
+    j.step = .Some(Step { foot, from: j.sole(s, foot), turn: s.turn[foot], going: .Some(Going { goal, yaw: [now, near(j.dachi.toes(j.facing, j.leads_left, foot), now)], takes, bears, around: 0.0, catches: true }) })
+}
+
+/// Looks again at where the foot has to land, while there is time.
+fn Judoka.keep_catching(mut j: Judoka, s: Sense, truly: Vec3, height: f32) {
+    let .Some(step) = j.step else { return }
+    let .Some(g) = step.going else { return }
+    if !g.catches { return }
+    let (goal, bears, _) = j.catch_at(s, step.foot, truly, height, std.num.max(g.takes - step.time, 0.0f32))
+    j.step = .Some(Step { going: .Some(Going { goal, bears, ..g }), ..step })
+}
+
+/// When it stands again but its feet are astray, it goes back to the guard by itself.
+fn Judoka.recover(mut j: Judoka, s: Sense, truly: Vec3) {
+    if j.doing is .Some(_) || j.leap is .Some(_) || j.stance is .None || j.rested < WAITS { return }
+    let (l, r) = (flat(j.sole(s, LEFT_FOOT)), flat(j.sole(s, RIGHT_FOOT)))
+    if truly.sub(l.mix(r, 0.5)).length() > 0.6 * l.sub(r).length() + 0.05 { return }
+    let forward = if j.leads_left { l.sub(r) } else { r.sub(l) }
+    if forward.sub(j.dachi.forward(j.facing, j.leads_left)).length() < ASTRAY { return }
+    // The one that ended in front leads.
+    let swaps = j.dachi.ahead > 0.2 && forward.dot(towards(j.facing)) < -0.1
+    j.change(0.0, j.leads_left != swaps, 0.6)
+    j.rested = 0.0
+    j.doing = .Some(Doing { waza: to_guard(), origin: s.center[PELVIS], rear_foot: s.turn[if j.leads_left { RIGHT_FOOT } else { LEFT_FOOT }], begun: [false, false], leads_left: j.leads_left })
+}
+
+priv fn to_guard() -> Waza { Waza { name: "guard", aims: [Aim { part: .FrontFoot, from: 0.0, until: 0.35, how: .ToGuard }, Aim { part: .RearFoot, from: 0.4, until: 0.75, how: .ToGuard }] } }

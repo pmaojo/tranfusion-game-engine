@@ -11,6 +11,8 @@ namespace tranfusion_app
     bears: Vec3
     /// How far it goes round the other foot, in radians. 0 goes straight.
     around: f32
+    /// Whether it is to stop a fall: it goes where the body falls, wherever that is.
+    catches: bool = false
 }
 
 
@@ -21,6 +23,7 @@ fn fall_time(height: f32) -> f32 { (height / GRAVITY).sqrt() }
 /// Begins what the waza asks of the feet and of the guard. Returns whether its clock has to wait.
 fn Judoka.walk(mut j: Judoka, s: Sense, falling: Vec3, height: f32, dt: f32) -> bool {
     j.leans = .None
+    j.recover(s, falling)
     j.reaches = if j.step is .Some(step) && step.going is .Some(g) { .Some(g.goal) } else { .None }
     let .Some(d) = j.doing.clone() else { return false }
     let waits = false
@@ -48,6 +51,13 @@ fn Judoka.walk(mut j: Judoka, s: Sense, falling: Vec3, height: f32, dt: f32) -> 
                     j.pivots[k] = .Some(Pivot { yaw: [now, near(j.dachi.toes(j.will_face(), j.leads_left, foot), now + turn)], takes })
                 }
             }
+            d.begun[i] = true
+        } else if a.part == .Jump {
+            if j.step is .Some(_) || j.leap is .Some(_) {
+                waits = true
+                break
+            }
+            j.jump(a.much, towards(j.will_face()).scale(a.aside), takes, height, std.num.min(j.sole(s, LEFT_FOOT).y, j.sole(s, RIGHT_FOOT).y))
             d.begun[i] = true
         } else if a.part == .Stance {
             j.dachi = if a.dachi is .Some(x) { x } else { j.kamae }
@@ -135,12 +145,13 @@ fn Going.home(g: Going, holds: Vec3, time: f32, height: f32) -> Vec3 {
 /// How the foot has to go faster, and to turn faster. `lands` is where the body will be falling to when it lands.
 fn Judoka.swing(j: Judoka, s: Sense, step: Step, g: Going, holds: Vec3, lands: Vec3, velocity: Vec3, floor: f32) -> (Vec3, Vec3) {
     // If the body falls elsewhere, the foot goes with it.
-    let missed = flat(lands.sub(g.bears))
+    let missed = if g.catches { vec3(0.0, 0.0, 0.0) } else { flat(lands.sub(g.bears)) }
     let far = missed.length()
     let goal = if far > 0.05 { g.goal.add(missed.scale(std.num.min(far - 0.05, 0.25f32) / far)) } else { g.goal }
     let at = j.sole(s, step.foot)
     let rest = g.takes - step.time
-    let t = std.num.min(step.time / g.takes, 1.1f32)
+    // Late, it goes on down until it finds the mat.
+    let t = std.num.min(step.time / g.takes, if g.catches { 1.4f32 } else { 1.1f32 })
     let along = if g.around != 0.0 && rest > 0.08 {
         // Round the other foot, a moment ahead of where it should be now.
         let (a, b) = (flat(step.from).sub(holds), goal.sub(holds))
@@ -150,7 +161,8 @@ fn Judoka.swing(j: Judoka, s: Sense, step: Step, g: Going, holds: Vec3, lands: V
         let left = std.num.max(rest, 0.05f32)
         flat(goal.sub(at)).scale(6.0 / (left * left)).sub(flat(velocity).scale(4.0 / left))
     }
-    let (high, rises, falls) = (floor + 4.0 * j.skill.gait.clears * t * (1.0 - t), 4.0 * j.skill.gait.clears * (1.0 - 2.0 * t) / g.takes, -8.0 * j.skill.gait.clears / (g.takes * g.takes))
+    let clears = if g.catches { j.skill.clears } else { j.skill.gait.clears }
+    let (high, rises, falls) = (floor + 4.0 * clears * t * (1.0 - t), 4.0 * clears * (1.0 - 2.0 * t) / g.takes, -8.0 * clears / (g.takes * g.takes))
     let lifts = falls + (high - at.y) * j.skill.gait.tracks * j.skill.gait.tracks + (rises - velocity.y) * 2.0 * j.skill.gait.tracks
     let turn = Turn.about(UP, g.yaw[0] + (g.yaw[1] - g.yaw[0]) * ease(t))
     let rate = if t < 1.0 { (g.yaw[1] - g.yaw[0]) * 6.0 * t * (1.0 - t) / g.takes } else { 0.0 }

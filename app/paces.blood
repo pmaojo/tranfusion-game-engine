@@ -24,12 +24,12 @@ priv const NUDGE: f32 = 0.25
 const NUDGES: u64 = 8
 
 /// A figure alone on a mat that does a waza some times, with half a second between them.
-fn try_paces(figure: Figure, waza: Waza, times: u64, gait: Gait, nudge: u64) -> Paces fails { bbox3d.WorldError } {
+fn try_paces(figure: Figure, waza: Waza, times: u64, skill: Skill, nudge: u64) -> Paces fails { bbox3d.WorldError } {
     let world = bbox3d.World.new(bbox3d.WorldDef { gravity: .{ y: -9.81 } })?
     let mat = world.create_body(bbox3d.BodyDef { position: bbox3d.Pos.new(0.0, -0.5, 0.0) })?
     let _ = world.create_hull(mat, .{}, bbox3d.Hull.from_box(20.0, 0.5, 20.0))?
     let people: Vec<Judoka> = [Judoka.new(mut world, figure)?]
-    people[0].skill.gait = gait
+    people[0].skill = skill
     let head = people[0].now[HEAD].at.y
     // A light push before it begins, and time to recover: whoever does it well does not need everything to be exact.
     if nudge > 0 { people[0].push(towards(0.9 * nudge.to_f32()).scale(NUDGE * people[0].kilograms)) }
@@ -105,7 +105,7 @@ fn learn_to_walk(seed: u64, rounds: u64, first: u64, times: u64) needs { std.sys
     let (best, least) = search(middle, spread, seed, rounds, 24, { x: Vec<f32>, _: f32 =>
         try {
             let (sum, gait): (f32, Gait) = (0.0, Gait.from_list(x))
-            for f in people { for waza in ways { for nudge in [1u64, 4] { sum += try_paces(f, waza, times, gait, nudge)?.cost(times) } } }
+            for f in people { for waza in ways { for nudge in [1u64, 4] { sum += try_paces(f, waza, times, Skill { gait }, nudge)?.cost(times) } } }
             sum
         } catch { why => as_bad_as_it_gets(why) }
     })
