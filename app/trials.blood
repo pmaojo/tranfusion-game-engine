@@ -141,7 +141,7 @@ fn search(middle: Vec<f32>, spread: Vec<f32>, seed: u64, rounds: u64, tries: u64
 }
 
 /// Learns to stand by trying, with pushes that grow.
-fn learn(seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+fn learn(seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile } {
     let people = fighters(FIGHTERS)?
     let (middle, spread): (Vec<f32>, Vec<f32>) = ([], [])
     let first = Skill {}

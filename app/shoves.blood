@@ -92,8 +92,8 @@ priv fn toughness(f: Figure, ways: [Waza], jumps: [Waza], skill: Skill, done: f3
     let sum: f32 = 0.0
     let turn = (done * 40.0).to_u64()
     for i in 0u64..18 {
-        // Spread evenly, and never the same in two rounds.
-        let side = (i.to_f32() + 7.3 * done) * SIDES.to_f32() / 18.0
+        // Spread evenly, never the same in two rounds, and more from the sides, where the feet are nearest.
+        let side = if i < 12 { (i.to_f32() + 7.3 * done) * SIDES.to_f32() / 12.0 } else { (if i % 2 == 0 { 3.0f32 } else { 9.0 }) + 0.6 * ((i.to_f32() * 1.7 + 9.1 * done) % 2.0) - 0.6 }
         let force = 2.6 + 0.7 * (i * 3 % 5).to_f32()
         let o = try_shove(f, skill, side, force, 3.5)?
         sum += if o.stands { 0.6 * std.num.min(o.feet_off, 1.0f32) + 0.4 * std.num.min(o.speed, 1.0f32) + 0.15 * o.went } else { 3.0 }
@@ -124,15 +124,17 @@ fn learn_to_hold(who: u64, seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.S
     let f = fighters(FIGHTERS)?[std.num.min(who, 1)].clone()
     let (ways, jumps): (Vec<Waza>, Vec<Waza>) = ([], [])
     for name in FOOTWORK { ways.push(waza_named(name)?) }
+    // What is hardest, more often.
+    for name in ["ayumi-ashi", "kaiten", "irimi-tenkan", "ayumi-ashi", "kaiten"] { ways.push(waza_named(name)?) }
     for name in ["jump", "jump-ahead"] { jumps.push(waza_named(name)?) }
     let (middle, spread): (Vec<f32>, Vec<f32>) = ([], [])
     for x in f.skill.numbers() {
         middle.push(x)
-        spread.push(x.abs() * 0.15 + 0.005)
+        spread.push(x.abs() * 0.12 + 0.004)
     }
     for x in f.skill.gait.numbers() {
         middle.push(x)
-        spread.push(x * 0.15)
+        spread.push(x * 0.12)
     }
     for x in f.skill.bounce.numbers() {
         middle.push(x)

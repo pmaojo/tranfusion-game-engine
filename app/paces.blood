@@ -173,6 +173,49 @@ test "a pace in ayumi-ashi takes the body ahead" {
     }
 }
 
+/// What someone does while a key is held down: whether they stand in the end, how far they go, in meters, and how much they turn, in degrees.
+@derive(Copy) struct Rushed { stands: bool, went: f32, turned: f32 }
+
+fn try_rush(figure: Figure, waza: Waza, skill: Skill, seconds: f32, nudge: u64) -> Rushed fails { bbox3d.WorldError } {
+    let s = Simulation.new(tatami(), .None)?
+    s.release([figure.clone()])?
+    s.people[0].skill = skill
+    if nudge > 0 { s.people[0].push(towards(0.9 * nudge.to_f32()).scale(NUDGE * figure.kilograms)) }
+    for _ in 0..45 { s.step(.{})? }
+    let (from, head, hips) = (s.people[0].sense(s.world)?.center[PELVIS], s.people[0].now[HEAD].at.y, yaw_of(s.people[0].now[PELVIS].turn))
+    let turned: f32 = 0.0
+    s.order(0, .Some(waza.clone()))
+    for _ in 0..(60.0 * seconds).to_u64() {
+        s.step(.{})?
+        turned = near(yaw_of(s.people[0].now[PELVIS].turn), hips + turned) - hips
+    }
+    // It has to stop well, too.
+    s.order(0, .None)
+    for _ in 0..90 { s.step(.{})? }
+    Rushed { stands: s.people[0].now[HEAD].at.y > 0.75 * head, went: flat(s.people[0].sense(s.world)?.center[PELVIS].sub(from)).length(), turned: turned.abs() * 180.0 / PI }
+}
+
+/// Says how fast both go, or turn, while the keys that move them are held down for four seconds.
+fn rush_all() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    for f in fighters(FIGHTERS)? {
+        say("${f.kilograms} kg")?
+        for name in RUSHES {
+            let waza = waza_named(name)?
+            let (up, went, turned): (u64, f32, f32) = (0, 0.0, 0.0)
+            for nudge in 0..NUDGES {
+                let o = try_rush(f, waza, f.skill, 4.0, nudge)?
+                if !o.stands { continue }
+                up += 1
+                went += o.went / 4.0
+                turned += o.turned / 4.0
+            }
+            let n = std.num.max(up, 1).to_f32()
+            say("  $name: $up of $NUDGES stand, ${went / n} m/s, ${turned / n} degrees/s")?
+        }
+    }
+}
+const RUSHES: [str; 5] = ["tsugi-ashi", "tsugi-ashi-back", "ayumi-ashi", "tenkai", "tenkan"]
+
 /// How many of both still stand after they are told to do the same all the time, as when a key is held down.
 priv fn keep_going(name: str, seconds: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
     let up: u64 = 0

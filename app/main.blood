@@ -8,6 +8,7 @@
 /// - `tranfusion compare gyaku-zuki` does a waza and tells how it is next to those of real karateka.
 /// - `tranfusion practise gyaku-zuki 1 12` looks for better numbers for it, from the seed 1 and in 12 rounds.
 /// - `tranfusion walk 3` does each way of moving 3 times, after each of eight light pushes, and tells how it went.
+/// - `tranfusion rush` holds each key down for four seconds and tells how fast both go or turn.
 /// - `tranfusion pace 0 tenkan 2 3` tells step by step how Kenji (0) or Ren (1) does it twice, after the third of those pushes.
 /// - `tranfusion stances` goes into each stance and back, and tells how it is held.
 /// - `tranfusion stroll 1 7` looks for better numbers to walk with, from the seed 1 and in 7 rounds.
@@ -46,6 +47,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
                 compare(std.sys.Env.arg(1) ?? "gyaku-zuki")?
             } else if what == "practise" {
                 practise(std.sys.Env.arg(1) ?? "gyaku-zuki", number_at(2, "1")?, number_at(3, "12")?)?
+            } else if what == "rush" {
+                rush_all()?
             } else if what == "pace" {
                 tell_pace(number_at(1, "0")?, waza_named(std.sys.Env.arg(2) ?? "tenkan")?, number_at(3, "1")?, number_at(4, "0")?)?
             } else if what == "walk" {
