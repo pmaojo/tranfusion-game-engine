@@ -13,6 +13,7 @@ priv const JUMP_SPEED: f32 = 5.5
 
 struct Simulation {
     things: Vec<Thing>
+    priv hero: Option<u64>
     priv world: bbox3d.World
     priv bodies: Vec<bbox3d.BodyId>
     /// After the step before, and after the last one.
@@ -22,7 +23,8 @@ struct Simulation {
     priv left: f32 = 0.0
 }
 
-fn Simulation.new(move things: Vec<Thing>) -> Simulation fails { bbox3d.WorldError } {
+/// `hero` is the thing that the wishes move.
+fn Simulation.new(move things: Vec<Thing>, hero: Option<u64>) -> Simulation fails { bbox3d.WorldError } {
     let world = bbox3d.World.new(bbox3d.WorldDef {})?
     let bodies: Vec<bbox3d.BodyId> = []
     let poses: Vec<Pose> = []
@@ -37,18 +39,28 @@ fn Simulation.new(move things: Vec<Thing>) -> Simulation fails { bbox3d.WorldErr
         bodies.push(body)
         poses.push(Pose { at: t.at, turn: Turn {} })
     }
-    Simulation { things: move things, world: move world, bodies: move bodies, before: poses.clone(), now: move poses }
+    Simulation { things: move things, hero, world: move world, bodies: move bodies, before: poses.clone(), now: move poses }
 }
 
-/// Whether something holds the hero up.
-fn Simulation.hero_stands(s: Simulation) -> bool fails { bbox3d.WorldError } {
-    let v = s.world.body_linear_velocity(s.bodies[HERO])?
-    v.y.abs() < 0.5 && s.world.body_contacts(s.bodies[HERO])?.len() > 0
+/// Whether something holds it up.
+priv fn Simulation.stands(s: Simulation, hero: bbox3d.BodyId) -> bool fails { bbox3d.WorldError } {
+    let v = s.world.body_linear_velocity(hero)?
+    v.y.abs() < 0.5 && s.world.body_contacts(hero)?.len() > 0
 }
 
 fn Simulation.step(mut s: Simulation, wish: Wish) fails { bbox3d.WorldError } {
-    let hero = s.bodies[HERO]
-    let jumps = wish.jumps && s.hero_stands()?
+    if s.hero is .Some(i) { s.push(s.bodies[i], wish)? }
+    s.world.step(STEP, 4)?
+    s.before = std.mem.replace(mut s.now, [])
+    for body in s.bodies {
+        let p = s.world.body_position(body)?
+        let q = s.world.body_rotation(body)?
+        s.now.push(Pose { at: vec3(p.x, p.y, p.z), turn: Turn { x: q.v.x, y: q.v.y, z: q.v.z, w: q.s } })
+    }
+}
+
+priv fn Simulation.push(mut s: Simulation, hero: bbox3d.BodyId, wish: Wish) fails { bbox3d.WorldError } {
+    let jumps = wish.jumps && s.stands(hero)?
     if wish.x != 0.0 || wish.z != 0.0 || jumps {
         let v = s.world.body_linear_velocity(hero)?
         // Towards the speed that is wished, and no faster than the push allows.
@@ -57,13 +69,6 @@ fn Simulation.step(mut s: Simulation, wish: Wish) fails { bbox3d.WorldError } {
         let most = HERO_PUSH * STEP
         let k = if wish.x == 0.0 && wish.z == 0.0 { 0.0f32 } else if gap > most { most / gap } else { 1.0f32 }
         s.world.set_linear_velocity(hero, bbox3d.Vec3 { x: v.x + dx * k, y: if jumps { JUMP_SPEED } else { v.y }, z: v.z + dz * k })?
-    }
-    s.world.step(STEP, 4)?
-    s.before = std.mem.replace(mut s.now, [])
-    for body in s.bodies {
-        let p = s.world.body_position(body)?
-        let q = s.world.body_rotation(body)?
-        s.now.push(Pose { at: vec3(p.x, p.y, p.z), turn: Turn { x: q.v.x, y: q.v.y, z: q.v.z, w: q.s } })
     }
 }
 

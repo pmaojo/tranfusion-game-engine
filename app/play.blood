@@ -13,7 +13,7 @@ priv fn instances(s: Simulation, form: Form) -> Vec<Instance> {
     out
 }
 
-priv fn draw(r: Renderer, to: bgpu.TextureView, d: bgpu.Device, camera: Camera, s: Simulation) needs { Draw } { r.render(to, d, camera, instances(s, .Box), instances(s, .Ball)) }
+priv fn draw(r: Renderer, to: bgpu.TextureView, d: bgpu.Device, camera: Camera, s: Simulation, figures: [Figure]) needs { Draw } { r.render(to, d, camera, instances(s, .Box), instances(s, .Ball), figures) }
 
 /// What is held down.
 @derive(Copy) struct Input {
@@ -57,7 +57,7 @@ fn Input.move_mouse(mut i: Input, mut camera: Camera, x: f32, y: f32, height: u3
     i.mouse = .Some((x, y))
 }
 
-fn play() needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clock } fails { bgpu.Error, bgpu_window.Error, bbox3d.WorldError } {
+fn play(scene: Scene) needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clock } fails { bgpu.Error, bgpu_window.Error, bbox3d.WorldError } {
     let window = bgpu_window.Window.open(title: "Tranfusion", width: 1280, height: 720)?
     defer window.close()
     let instance = bgpu.Instance.from_env(window.handle().display)
@@ -74,9 +74,9 @@ fn play() needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clock } fails {
     let format = config.format.add_srgb_suffix()
     config.view_formats = [format]
     surface.configure(device, config)
-    let renderer = Renderer.new(Target { width: config.width, height: config.height, format }, device)
-    let simulation = Simulation.new(laboratory())?
-    let camera = Camera {}
+    let renderer = Renderer.new(Target { width: config.width, height: config.height, format }, device, scene)
+    let simulation = Simulation.new(scene.things.clone(), scene.hero)?
+    let camera = scene.camera
     let input = Input {}
     let is_paused = false
     let last = std.sys.Clock.now()
@@ -94,8 +94,8 @@ fn play() needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clock } fails {
                     match key {
                         .Escape => return,
                         .Char(80) => is_paused = !is_paused,
-                        .Char(82) => simulation = Simulation.new(laboratory())?,
-                        .Char(72) => camera = Camera {},
+                        .Char(82) => simulation = Simulation.new(scene.things.clone(), scene.hero)?,
+                        .Char(72) => camera = scene.camera,
                         // One step at a time.
                         .Char(78) => if is_paused { simulation.step(input.wish(camera))? },
                         _ => (),
@@ -120,13 +120,13 @@ fn play() needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clock } fails {
             if why is .Outdated { surface.configure(device, config) }
             continue
         } }
-        draw(renderer, device.create_view(frame.texture(), .{ format: .Some(format) }), device, camera, simulation)
+        draw(renderer, device.create_view(frame.texture(), .{ format: .Some(format) }), device, camera, simulation, scene.figures)
         frame.present(surface, device)
     }
 }
 
 /// The scene after some steps, without a window.
-fn shot(steps: u64) -> Vec<u8> needs { Draw, std.sys.Env } fails { bgpu.Error, bbox3d.WorldError } {
+fn shot(scene: Scene, steps: u64) -> Vec<u8> needs { Draw, std.sys.Env } fails { bgpu.Error, bbox3d.WorldError } {
     let instance = bgpu.Instance.from_env()
     defer instance.close()
     let adapter = instance.request_adapter_from_env()?
@@ -135,9 +135,9 @@ fn shot(steps: u64) -> Vec<u8> needs { Draw, std.sys.Env } fails { bgpu.Error, b
     defer device.close()
     let t = Target { width: 1280, height: 720, format: .Rgba8UnormSrgb }
     let texture = device.create_texture(size: .{ width: t.width, height: t.height }, format: t.format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
-    let simulation = Simulation.new(laboratory())?
+    let simulation = Simulation.new(scene.things.clone(), scene.hero)?
     for _ in 0..steps { simulation.step(Wish {})? }
-    draw(Renderer.new(t, device), device.create_view(texture), device, Camera {}, simulation)
+    draw(Renderer.new(t, device, scene), device.create_view(texture), device, scene.camera, simulation, scene.figures)
 
     let row = t.width * 4
     let pixels = device.create_buffer(size: row.to_u64() * t.height.to_u64(), usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)

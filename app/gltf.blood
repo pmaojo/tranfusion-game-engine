@@ -1,0 +1,203 @@
+/// Models in binary glTF 2.0: meshes that a skeleton moves, with their colors and pictures.
+namespace tranfusion_app
+
+@derive(std.Json) priv struct FileNode {
+    name: str = ""
+    translation: Vec<f32> = [0.0, 0.0, 0.0]
+    rotation: Vec<f32> = [0.0, 0.0, 0.0, 1.0]
+    children: Vec<u64> = []
+    mesh: Option<u64>
+    skin: Option<u64>
+}
+@derive(std.Json) priv struct FilePrimitive { attributes: Map<str, u64>, indices: u64, material: Option<u64> }
+@derive(std.Json) priv struct FileMesh { name: str = "", primitives: Vec<FilePrimitive> }
+@derive(std.Json) priv struct FileSkin { joints: Vec<u64>, inverseBindMatrices: u64 }
+@derive(Copy, std.Json) priv struct FileTexture { index: u64 }
+@derive(std.Json) priv struct FileSurface { baseColorFactor: Vec<f32> = [1.0, 1.0, 1.0, 1.0], baseColorTexture: Option<FileTexture>, roughnessFactor: f32 = 1.0 }
+@derive(std.Json) priv struct FileMaterial { pbrMetallicRoughness: Option<FileSurface> }
+@derive(std.Json) priv struct FileAccessor { bufferView: u64, byteOffset: u64 = 0, componentType: u32, type: str, count: u64 }
+@derive(Copy, std.Json) priv struct FileView { byteOffset: u64 = 0, byteLength: u64, byteStride: u64 = 0 }
+@derive(Copy, std.Json) priv struct FileImage { bufferView: u64 }
+@derive(Copy, std.Json) priv struct FileSource { source: u64 }
+@derive(std.Json) priv struct FileDocument {
+    nodes: Vec<FileNode>
+    meshes: Vec<FileMesh> = []
+    skins: Vec<FileSkin> = []
+    materials: Vec<FileMaterial> = []
+    accessors: Vec<FileAccessor> = []
+    bufferViews: Vec<FileView> = []
+    images: Vec<FileImage> = []
+    textures: Vec<FileSource> = []
+}
+
+/// A bone, or anything else that has a place in the model. Its rest is in the frame of its parent.
+struct Joint { name: str, parent: Option<u64>, rest: Pose }
+
+/// What takes a corner at rest into the frame of a joint.
+@derive(Copy) struct Bind { joint: u64, inverse: Mat4 }
+
+/// How many numbers a corner has: a place, a normal, a place in the picture, a color with the roughness, 4 binds and their weights.
+const CORNER_NUMBERS: u64 = 20
+
+/// A mesh of one material. The binds in its corners are those of the model.
+struct Part { name: str, corners: Vec<f32>, indices: Vec<u32>, picture: Option<u64> }
+
+fn pose_of(at: [f32], turn: [f32]) -> Pose { Pose { at: vec3(at[0], at[1], at[2]), turn: Turn { x: turn[0], y: turn[1], z: turn[2], w: turn[3] } } }
+
+struct Model {
+    joints: Vec<Joint>
+    /// The joints, each one after its parent.
+    priv order: Vec<u64>
+    binds: Vec<Bind>
+    parts: Vec<Part>
+    pictures: Vec<Picture>
+}
+
+priv struct Buffer { document: FileDocument, bytes: Vec<u8> }
+
+
+/// The part of the file that a view is.
+priv fn Buffer.view_bytes(b: Buffer, i: u64) -> (u64, u64) fails { BadFile } {
+    if i >= b.document.bufferViews.len() { fail bad("a view that is not there") }
+    let v = b.document.bufferViews[i]
+    if v.byteOffset > b.bytes.len() || v.byteLength > b.bytes.len() - v.byteOffset { fail bad("a view out of the file") }
+    (v.byteOffset, v.byteOffset + v.byteLength)
+}
+
+/// All the numbers of an accessor, whatever they are written as.
+priv fn Buffer.numbers(b: Buffer, i: u64, per: u64) -> Vec<f64> fails { BadFile } {
+    if i >= b.document.accessors.len() { fail bad("an accessor that is not there") }
+    let a = b.document.accessors[i]
+    let has: u64 = match a.type { "SCALAR" => 1, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, "MAT4" => 16, _ => 0 }
+    if has != per { fail bad("an accessor of another type") }
+    let size: u64 = match a.componentType { 5121 => 1, 5123 => 2, 5125 | 5126 => 4, _ => fail bad("numbers of a kind that is not read") }
+    let (from, to) = b.view_bytes(a.bufferView)?
+    let own = b.document.bufferViews[a.bufferView].byteStride
+    let stride = if own == 0 { size * per } else { own }
+    if a.count > 4000000 || a.count == 0 { fail bad("too many numbers, or none") }
+    if from + a.byteOffset + stride * (a.count - 1) + size * per > to { fail bad("an accessor out of its view") }
+    let out: Vec<f64> = Vec.with_capacity(a.count * per)
+    for k in 0..a.count {
+        for j in 0..per {
+            let at = from + a.byteOffset + k * stride + j * size
+            let word: u32 = 0
+            for n in 0..size { word |= b.bytes[at + n].to_u32() << (n * 8).to_u32() }
+            out.push(if a.componentType == 5126 { std.f32.from_bits(word).to_f64() } else { word.to_f64() })
+        }
+    }
+    out
+}
+
+fn read_glb(file: [u8]) -> Model fails { BadFile } {
+    let r = std.bytes.Reader.new(file)
+    if r.u32_le() != Option.Some(0x46546C67u32) || r.u32_le() != Option.Some(2u32) { fail bad("this is not a glTF 2.0 file") }
+    let _ = r.u32_le()
+    let (.Some(size), .Some(_)) = (r.u32_le(), r.u32_le()) else { fail bad("a file that is cut") }
+    let .Some(text) = r.take(size.to_u64()) else { fail bad("a file that is cut") }
+    let document = try { std.json.decode_bytes<FileDocument>(text)? } catch { _ => fail bad("a description that is not understood") }
+    let (.Some(size), .Some(_)) = (r.u32_le(), r.u32_le()) else { fail bad("a file without data") }
+    let .Some(data) = r.take(size.to_u64()) else { fail bad("a file that is cut") }
+    let bytes = std.bytes.Bytes.with_capacity(data.len())
+    bytes.push_bytes(data)
+    build(Buffer { document: move document, bytes: bytes.into_vec() })?
+}
+
+priv fn build(b: Buffer) -> Model fails { BadFile } {
+    let joints: Vec<Joint> = []
+    for n in b.document.nodes {
+        if n.translation.len() != 3 || n.rotation.len() != 4 { fail bad("a node with a place that is not one") }
+        joints.push(Joint { name: n.name.clone(), parent: .None, rest: pose_of(n.translation, n.rotation) })
+    }
+    for i in 0..joints.len() {
+        for c in b.document.nodes[i].children {
+            if c >= joints.len() || joints[c].parent is .Some(_) { fail bad("nodes that are not a tree") }
+            joints[c].parent = .Some(i)
+        }
+    }
+    let order: Vec<u64> = []
+    for i in 0..joints.len() { if joints[i].parent is .None { order.push(i) } }
+    let next: u64 = 0
+    while next < order.len() {
+        for c in b.document.nodes[order[next]].children { order.push(c) }
+        next += 1
+    }
+    if order.len() != joints.len() { fail bad("nodes that are not a tree") }
+
+    let model = Model { joints: move joints, order: move order, binds: [], parts: [], pictures: [] }
+    // Where the binds of each skin begin.
+    let starts: Vec<u64> = []
+    for s in b.document.skins {
+        starts.push(model.binds.len())
+        let m = b.numbers(s.inverseBindMatrices, 16)?
+        if m.len() != s.joints.len() * 16 { fail bad("a skin that lacks binds") }
+        for k in 0..s.joints.len() {
+            if s.joints[k] >= model.joints.len() { fail bad("a skin with a joint that is not there") }
+            let cols: [[f32; 4]; 4] = [[0.0; 4]; 4]
+            for i in 0u64..16 { cols[i / 4][i % 4] = m[k * 16 + i].to_f32() }
+            model.binds.push(Bind { joint: s.joints[k], inverse: Mat4 { cols } })
+        }
+    }
+    for i in b.document.images {
+        let (from, to) = b.view_bytes(i.bufferView)?
+        model.pictures.push(read_png(b.bytes[from..to])?)
+    }
+    for n in b.document.nodes {
+        let (.Some(mesh), .Some(skin)) = (n.mesh, n.skin) else { continue }
+        if mesh >= b.document.meshes.len() || skin >= starts.len() { fail bad("a mesh or a skin that is not there") }
+        for p in b.document.meshes[mesh].primitives { model.parts.push(b.part(n.name, p, starts[skin], b.document.skins[skin].joints.len())?) }
+    }
+    model
+}
+
+priv fn Buffer.part(b: Buffer, name: str, p: FilePrimitive, first_bind: u64, binds: u64) -> Part fails { BadFile } {
+    let color: [f32; 4] = [1.0; 4]
+    let roughness: f32 = 1.0
+    let picture: Option<u64> = .None
+    if p.material is .Some(i) {
+        if i >= b.document.materials.len() { fail bad("a material that is not there") }
+        if b.document.materials[i].pbrMetallicRoughness is .Some(s) {
+            if s.baseColorFactor.len() != 4 { fail bad("a color that is not one") }
+            for k in 0u64..4 { color[k] = s.baseColorFactor[k] }
+            roughness = s.roughnessFactor
+            if s.baseColorTexture is .Some(t) {
+                if t.index >= b.document.textures.len() || b.document.textures[t.index].source >= b.document.images.len() { fail bad("a picture that is not there") }
+                picture = .Some(b.document.textures[t.index].source)
+            }
+        }
+    }
+    let .Some(places) = p.attributes.lookup("POSITION") else { fail bad("a mesh without places") }
+    let .Some(normals) = p.attributes.lookup("NORMAL") else { fail bad("a mesh without normals") }
+    let (.Some(joints), .Some(weights)) = (p.attributes.lookup("JOINTS_0"), p.attributes.lookup("WEIGHTS_0")) else { fail bad("a mesh without a skeleton") }
+    let place = b.numbers(places, 3)?
+    let normal = b.numbers(normals, 3)?
+    let joint = b.numbers(joints, 4)?
+    let weight = b.numbers(weights, 4)?
+    let count = place.len() / 3
+    let uv = if p.attributes.lookup("TEXCOORD_0") is .Some(i) { b.numbers(i, 2)? } else { Vec.filled(count * 2, 0.0f64) }
+    let tint = if p.attributes.lookup("COLOR_0") is .Some(i) { b.numbers(i, 4)? } else { Vec.filled(count * 4, 1.0f64) }
+    if normal.len() != count * 3 || joint.len() != count * 4 || weight.len() != count * 4 || uv.len() != count * 2 || tint.len() != count * 4 { fail bad("a mesh with attributes of other lengths") }
+    let corners: Vec<f32> = Vec.with_capacity(count * CORNER_NUMBERS)
+    for v in 0..count {
+        for k in 0u64..3 { corners.push(place[v * 3 + k].to_f32()) }
+        for k in 0u64..3 { corners.push(normal[v * 3 + k].to_f32()) }
+        for k in 0u64..2 { corners.push(uv[v * 2 + k].to_f32()) }
+        for k in 0u64..3 { corners.push(tint[v * 4 + k].to_f32() * color[k]) }
+        corners.push(roughness)
+        for k in 0u64..4 {
+            if joint[v * 4 + k].to_u64() >= binds { fail bad("a corner with a bone that is not there") }
+            corners.push((joint[v * 4 + k].to_u64() + first_bind).to_f32())
+        }
+        for k in 0u64..4 { corners.push(weight[v * 4 + k].to_f32()) }
+    }
+    let indices: Vec<u32> = []
+    for x in b.numbers(p.indices, 1)? {
+        if x.to_u64() >= count { fail bad("a triangle with a corner that is not there") }
+        indices.push(x.to_u32())
+    }
+    Part { name: name.clone(), corners, indices, picture }
+}
+
+fn Model.joint(m: Model, name: str) -> Option<u64> {
+    for i in 0..m.joints.len() { if m.joints[i].name == name { return .Some(i) } }
+    .None
+}

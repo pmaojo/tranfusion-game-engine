@@ -37,10 +37,18 @@ priv fn upload(d: bgpu.Device, m: Mesh) -> Shape needs { Draw } {
     }
 }
 
+/// A mesh that a skeleton moves, with its picture.
+priv struct Garment { shape: Shape, picture: bgpu.BindGroup }
+
+/// A figure on the GPU: where its binds are, and what it is made of.
+priv struct Body { palette: bgpu.Buffer, group: bgpu.BindGroup, garments: Vec<Garment> }
+
 struct Renderer {
     priv target: Target
     priv box: Shape
     priv ball: Shape
+    priv reach: f32
+    priv bodies: Vec<Body>
     priv globals: bgpu.Buffer
     priv instances: bgpu.Buffer
     priv sun_view: bgpu.TextureView
@@ -48,6 +56,8 @@ struct Renderer {
     priv group: bgpu.BindGroup
     priv sun_pipeline: bgpu.RenderPipeline
     priv pipeline: bgpu.RenderPipeline
+    priv skin_sun_pipeline: bgpu.RenderPipeline
+    priv skin_pipeline: bgpu.RenderPipeline
     priv grid: bgpu.RenderPipeline
     priv color: bgpu.TextureView
     priv depth: bgpu.TextureView
@@ -60,7 +70,38 @@ priv fn screen_view(d: bgpu.Device, t: Target, format: bgpu_types.TextureFormat)
     out
 }
 
-fn Renderer.new(t: Target, d: bgpu.Device) -> Renderer needs { Draw } {
+priv fn picture_view(d: bgpu.Device, p: Picture) -> bgpu.TextureView needs { Draw } {
+    let texture = d.create_texture_with_data(bgpu_types.TextureDescriptor {
+        size: .{ width: p.width, height: p.height }, format: .Rgba8UnormSrgb, usage: bgpu_types.TextureUsages.TEXTURE_BINDING,
+    }, p.pixels)
+    d.create_view(texture)
+}
+
+priv fn embody(d: bgpu.Device, f: Figure, palette_layout: bgpu.BindGroupLayout, picture_layout: bgpu.BindGroupLayout) -> Body needs { Draw } {
+    let sampler = d.create_sampler(label: "picture", mag_filter: .Linear, min_filter: .Linear, address_mode_u: .Repeat, address_mode_v: .Repeat)
+    let palette = d.create_buffer(label: "palette", size: std.num.max(f.model.binds.len(), 1) * 64, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST)
+    let blank = Picture { width: 1, height: 1, pixels: [255, 255, 255, 255] }
+    let views: Vec<bgpu.TextureView> = [picture_view(d, blank)]
+    for p in f.model.pictures { views.push(picture_view(d, p)) }
+    let garments: Vec<Garment> = []
+    for p in f.model.parts {
+        garments.push(Garment {
+            shape: Shape {
+                corners: d.create_buffer_init(label: p.name.clone(), contents: bgpu.bytes_of(p.corners), usage: bgpu_types.BufferUsages.VERTEX),
+                indices: d.create_buffer_init(label: p.name.clone(), contents: bgpu.bytes_of(p.indices), usage: bgpu_types.BufferUsages.INDEX),
+                count: p.indices.len(),
+            },
+            picture: d.create_bind_group(layout: picture_layout, entries: [
+                .{ binding: 0, resource: .TextureView(views[if p.picture is .Some(i) { i + 1 } else { 0 }]) },
+                .{ binding: 1, resource: .Sampler(sampler) },
+            ]),
+        })
+    }
+    Body { palette, group: d.create_bind_group(layout: palette_layout, entries: [.{ binding: 0, resource: palette.as_entire_binding() }]), garments: move garments }
+}
+
+/// For the figures of a scene, however they stand each time.
+fn Renderer.new(t: Target, d: bgpu.Device, scene: Scene) -> Renderer needs { Draw } {
     let (seen_by_vertex, seen_by_fragment) = (bgpu_types.ShaderStages.VERTEX, bgpu_types.ShaderStages.FRAGMENT)
     let globals = d.create_buffer(label: "globals", size: GLOBALS_SIZE, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
     let instances = d.create_buffer(label: "instances", size: INSTANCE_SIZE * MOST_THINGS, usage: bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.COPY_DST)
@@ -78,17 +119,34 @@ fn Renderer.new(t: Target, d: bgpu.Device) -> Renderer needs { Draw } {
         .{ binding: 1, visibility: seen_by_fragment, ty: .Texture { sample_type: .Depth, view_dimension: .D2, multisampled: false } },
         .{ binding: 2, visibility: seen_by_fragment, ty: .Sampler(.Comparison) },
     ])
-    let module = d.create_shader_module(label: "scene", source: .Wgsl(SCENE_SHADER))
+    let (scene_source, skin_source) = ("$LIGHT_SHADER$SCENE_SHADER", "$LIGHT_SHADER$SKIN_SHADER")
+    let module = d.create_shader_module(label: "scene", source: .Wgsl(scene_source))
+    let skin_module = d.create_shader_module(label: "skin", source: .Wgsl(skin_source))
     let corner = bgpu.vertex_attributes([(0, .Float32x3), (1, .Float32x3)])
     let instance = bgpu.vertex_attributes([(2, .Float32x4), (3, .Float32x4), (4, .Float32x4), (5, .Float32x4), (6, .Float32x4)])
     let of_corner = bgpu_core.VertexBufferLayout { array_stride: 24, attributes: corner }
     let of_instance = bgpu_core.VertexBufferLayout { array_stride: INSTANCE_SIZE, step_mode: .Instance, attributes: instance }
+    let palette_layout = d.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: seen_by_vertex, ty: .Buffer { ty: .Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: .Some(64) } },
+    ])
+    let picture_layout = d.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: seen_by_fragment, ty: .Texture { sample_type: .Float { filterable: true }, view_dimension: .D2, multisampled: false } },
+        .{ binding: 1, visibility: seen_by_fragment, ty: .Sampler(.Filtering) },
+    ])
+    let of_skin = bgpu_core.VertexBufferLayout {
+        array_stride: CORNER_NUMBERS * 4,
+        attributes: bgpu.vertex_attributes([(0, .Float32x3), (1, .Float32x3), (2, .Float32x2), (3, .Float32x4), (4, .Float32x4), (5, .Float32x4)]),
+    }
+    let bodies: Vec<Body> = []
+    for f in scene.figures { bodies.push(embody(d, f, palette_layout, picture_layout)) }
     let main_layout = d.create_pipeline_layout(label: "main", bind_group_layouts: [.Some(layout)])
     let less: Option<bgpu_types.CompareFunction> = .Some(.Less)
     Renderer {
         target: t,
         box: upload(d, box_mesh()),
         ball: upload(d, ball_mesh()),
+        reach: scene.reach,
+        bodies: move bodies,
         globals,
         instances,
         sun_view,
@@ -109,6 +167,19 @@ fn Renderer.new(t: Target, d: bgpu.Device) -> Renderer needs { Draw } {
             vertex: .{ module: module, entry_point: "from_camera", buffers: [.Some(of_corner), .Some(of_instance)] },
             fragment: .Some(.{ module: module, entry_point: "lit", targets: [.Some(.{ format: t.format })] }),
             primitive: .{ cull_mode: .Some(.Back) },
+            depth_stencil: .Some(.{ format: .Depth32Float, depth_write_enabled: .Some(true), depth_compare: less }),
+            multisample: .{ count: SAMPLES },
+        ),
+        // Cloth and hair are seen from both sides.
+        skin_sun_pipeline: d.create_render_pipeline(
+            label: "skin sun", layout: .Some(d.create_pipeline_layout(label: "skin sun", bind_group_layouts: [.Some(sun_layout), .Some(palette_layout)])),
+            vertex: .{ module: skin_module, entry_point: "skin_from_sun", buffers: [.Some(of_skin)] },
+            depth_stencil: .Some(.{ format: .Depth32Float, depth_write_enabled: .Some(true), depth_compare: less, bias: .{ constant: 2, slope_scale: 2.0 } }),
+        ),
+        skin_pipeline: d.create_render_pipeline(
+            label: "skin", layout: .Some(d.create_pipeline_layout(label: "skin", bind_group_layouts: [.Some(layout), .Some(palette_layout), .Some(picture_layout)])),
+            vertex: .{ module: skin_module, entry_point: "skin_from_camera", buffers: [.Some(of_skin)] },
+            fragment: .Some(.{ module: skin_module, entry_point: "skin_lit", targets: [.Some(.{ format: t.format })] }),
             depth_stencil: .Some(.{ format: .Depth32Float, depth_write_enabled: .Some(true), depth_compare: less }),
             multisample: .{ count: SAMPLES },
         ),
@@ -142,10 +213,22 @@ priv fn Renderer.draw_things(r: Renderer, mut pass: bgpu.RenderPass, boxes: u64,
     }
 }
 
-/// `boxes` and `balls` are no more than 256 together.
-fn Renderer.render(r: Renderer, to: bgpu.TextureView, d: bgpu.Device, camera: Camera, boxes: [Instance], balls: [Instance]) needs { Draw } {
+priv fn Renderer.draw_bodies(r: Renderer, mut pass: bgpu.RenderPass, with_pictures: bool) {
+    for b in r.bodies {
+        pass.set_bind_group(1, b.group)
+        for g in b.garments {
+            if with_pictures { pass.set_bind_group(2, g.picture) }
+            pass.set_vertex_buffer(0, g.shape.corners)
+            pass.set_index_buffer(g.shape.indices, .Uint32)
+            pass.draw_indexed(0..g.shape.count, 0, 0..1)
+        }
+    }
+}
+
+/// `boxes` and `balls` are no more than 256 together, and the figures are those of the scene.
+fn Renderer.render(r: Renderer, to: bgpu.TextureView, d: bgpu.Device, camera: Camera, boxes: [Instance], balls: [Instance], figures: [Figure]) needs { Draw } {
     let aspect = r.target.width.to_f32() / r.target.height.to_f32()
-    let sun = orthographic(11.0, 0.5, 40.0).mul(look_at(SUN.normalize().scale(20.0), vec3(0.0, 0.0, 0.0)))
+    let sun = orthographic(r.reach, 0.5, 40.0).mul(look_at(SUN.normalize().scale(20.0), vec3(0.0, 0.0, 0.0)))
     let globals = bgpu.bytes_of([camera.matrix(aspect), sun])
     let (eye, light) = (camera.eye(), SUN.normalize())
     for x in [eye.x, eye.y, eye.z, 1.0, light.x, light.y, light.z, 0.0] { x.push_to(mut globals) }
@@ -154,11 +237,15 @@ fn Renderer.render(r: Renderer, to: bgpu.TextureView, d: bgpu.Device, camera: Ca
     for x in balls { x.push_to(mut data) }
     if !data.is_empty() { d.write_buffer(r.instances, 0, data) }
 
+    for i in 0..r.bodies.len() { d.write_buffer(r.bodies[i].palette, 0, bgpu.bytes_of(figures[i].palette())) }
+
     let encoder = d.create_command_encoder()
     let pass = encoder.begin_render_pass(color_attachments: [], depth_stencil_attachment: .Some(.{ view: r.sun_view, depth_ops: .Some(.{ load: .Clear(1.0) }) }))
     pass.set_pipeline(r.sun_pipeline)
     pass.set_bind_group(0, r.sun_group)
     r.draw_things(mut pass, boxes.len(), balls.len())
+    pass.set_pipeline(r.skin_sun_pipeline)
+    r.draw_bodies(mut pass, false)
     pass.end(mut encoder)
 
     let pass = encoder.begin_render_pass(
@@ -168,18 +255,43 @@ fn Renderer.render(r: Renderer, to: bgpu.TextureView, d: bgpu.Device, camera: Ca
     pass.set_bind_group(0, r.group)
     pass.set_pipeline(r.pipeline)
     r.draw_things(mut pass, boxes.len(), balls.len())
+    pass.set_pipeline(r.skin_pipeline)
+    r.draw_bodies(mut pass, true)
     pass.set_pipeline(r.grid)
     pass.draw(0..6)
     pass.end(mut encoder)
     let _ = d.submit([encoder.finish()])
 }
 
-priv const SCENE_SHADER: str = "
+priv const LIGHT_SHADER: str = "
 struct Globals { camera: mat4x4<f32>, sun: mat4x4<f32>, eye: vec4<f32>, light: vec4<f32> }
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
 
+fn in_sun(at: vec3<f32>, normal: vec3<f32>) -> f32 {
+    let p = g.sun * vec4(at + normal * 0.02, 1.0);
+    let uv = p.xy * vec2(0.5, -0.5) + 0.5;
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) { sum += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2(f32(x), f32(y)) / 2048.0, p.z); }
+    }
+    let is_inside = all(uv > vec2(0.0)) && all(uv < vec2(1.0));
+    return select(1.0, sum / 9.0, is_inside);
+}
+
+fn shaded(at: vec3<f32>, n: vec3<f32>, color: vec3<f32>, roughness: f32) -> vec4<f32> {
+    let to_eye = normalize(g.eye.xyz - at);
+    let facing = max(dot(n, g.light.xyz), 0.0);
+    let gloss = 1.0 - roughness;
+    let shine = pow(max(dot(n, normalize(to_eye + g.light.xyz)), 0.0), 4.0 + 88.0 * gloss) * 0.32 * gloss;
+    let sun = in_sun(at, n) * step(0.0001, facing);
+    let sky = mix(vec3(0.40, 0.42, 0.50), vec3(0.78, 0.88, 1.0), n.y * 0.5 + 0.5) * 0.56;
+    return vec4(color * (sky + vec3(1.0, 0.88, 0.73) * 0.80 * facing * sun) + shine * sun, 1.0);
+}
+"
+
+priv const SCENE_SHADER: str = "
 struct Corner {
     @location(0) at: vec3<f32>, @location(1) normal: vec3<f32>,
     @location(2) x: vec4<f32>, @location(3) y: vec4<f32>, @location(4) z: vec4<f32>, @location(5) place: vec4<f32>,
@@ -198,26 +310,7 @@ fn placed(c: Corner) -> vec4<f32> { return mat4x4<f32>(c.x, c.y, c.z, c.place) *
     return Point(g.camera * at, at.xyz, normal, c.color.rgb);
 }
 
-fn in_sun(at: vec3<f32>, normal: vec3<f32>) -> f32 {
-    let p = g.sun * vec4(at + normal * 0.02, 1.0);
-    let uv = p.xy * vec2(0.5, -0.5) + 0.5;
-    var sum = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) { sum += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2(f32(x), f32(y)) / 2048.0, p.z); }
-    }
-    let is_inside = all(uv > vec2(0.0)) && all(uv < vec2(1.0));
-    return select(1.0, sum / 9.0, is_inside);
-}
-
-@fragment fn lit(p: Point) -> @location(0) vec4<f32> {
-    let n = normalize(p.normal);
-    let to_eye = normalize(g.eye.xyz - p.at);
-    let facing = max(dot(n, g.light.xyz), 0.0);
-    let shine = pow(max(dot(n, normalize(to_eye + g.light.xyz)), 0.0), 48.0) * 0.16;
-    let sun = in_sun(p.at, n) * step(0.0001, facing);
-    let sky = mix(vec3(0.40, 0.42, 0.50), vec3(0.78, 0.88, 1.0), n.y * 0.5 + 0.5) * 0.56;
-    return vec4(p.color * (sky + vec3(1.0, 0.88, 0.73) * 0.80 * facing * sun) + shine * sun, 1.0);
-}
+@fragment fn lit(p: Point) -> @location(0) vec4<f32> { return shaded(p.at, normalize(p.normal), p.color, 0.5); }
 
 struct Ground { @builtin(position) clip: vec4<f32>, @location(0) at: vec2<f32> }
 
@@ -234,5 +327,39 @@ struct Ground { @builtin(position) clip: vec4<f32>, @location(0) at: vec2<f32> }
     // Where the lines are closer than pixels they would only flicker.
     let fade = 1.0 - smoothstep(0.15, 0.6, max(width.x, width.y));
     return vec4(0.20, 0.28, 0.39, line * fade * 0.45);
+}
+"
+
+priv const SKIN_SHADER: str = "
+@group(1) @binding(0) var<storage, read> palette: array<mat4x4<f32>>;
+@group(2) @binding(0) var picture: texture_2d<f32>;
+@group(2) @binding(1) var picture_sampler: sampler;
+
+struct Corner {
+    @location(0) at: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>,
+    @location(3) color: vec4<f32>, @location(4) binds: vec4<f32>, @location(5) weights: vec4<f32>,
+}
+struct Point {
+    @builtin(position) clip: vec4<f32>, @location(0) at: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>,
+    // With the roughness after it.
+    @location(3) color: vec4<f32>,
+}
+
+fn bent(c: Corner) -> mat4x4<f32> {
+    let i = vec4<u32>(c.binds);
+    return palette[i.x] * c.weights.x + palette[i.y] * c.weights.y + palette[i.z] * c.weights.z + palette[i.w] * c.weights.w;
+}
+
+@vertex fn skin_from_sun(c: Corner) -> @builtin(position) vec4<f32> { return g.sun * (bent(c) * vec4(c.at, 1.0)); }
+
+@vertex fn skin_from_camera(c: Corner) -> Point {
+    let m = bent(c);
+    let at = m * vec4(c.at, 1.0);
+    return Point(g.camera * at, at.xyz, (m * vec4(c.normal, 0.0)).xyz, c.uv, c.color);
+}
+
+@fragment fn skin_lit(p: Point, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
+    let n = normalize(p.normal) * select(-1.0, 1.0, is_front);
+    return shaded(p.at, n, p.color.rgb * textureSample(picture, picture_sampler, p.uv).rgb, p.color.a);
 }
 "

@@ -9,7 +9,7 @@ El primer juego que se migra es Budopath (Budo Quest), hoy en Godot. El port se 
 sigue siendo la jugable hasta que esta la iguale.
 
 - [x] **1. Ventana nativa:** la escena con física en vivo, sombras, cámara y teclado.
-- [ ] **2. Dos luchadores:** carga de GLB, esqueletos y posturas de Kenji y Ren sobre el tatami.
+- [x] **2. Dos luchadores:** carga de GLB, esqueletos y posturas de Kenji y Ren sobre el tatami.
 - [ ] **3. Una técnica completa:** un golpe con su parada, comparado hueso a hueso con Godot.
 - [ ] **4. Combate jugable:** reglas, rival, proyecciones y caídas.
 - [ ] **5. Grafos y editor nativos:** personajes que se mueven, saltan y reaccionan a colisiones sin escribir código, y el grafo de movimientos de Budopath.

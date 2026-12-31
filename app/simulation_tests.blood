@@ -1,7 +1,9 @@
 namespace tranfusion_app
 
+priv const HERO: u64 = 8
+
 test "the ball lands on the lintel and nothing goes through the platform" {
-    let s = Simulation.new(laboratory())?
+    let s = Simulation.new(blocks(), .Some(HERO))?
     for _ in 0..360 { s.step(Wish {})? }
     assert s.now[1].at.y < 4.0
     for i in 1..s.things.len() {
@@ -12,13 +14,13 @@ test "the ball lands on the lintel and nothing goes through the platform" {
 }
 
 test "the hero goes where it is told" {
-    let s = Simulation.new(laboratory())?
+    let s = Simulation.new(blocks(), .Some(HERO))?
     for _ in 0..30 { s.step(Wish { x: -1.0 })? }
     assert s.now[HERO].at.x < 2.0
 }
 
 test "the hero jumps from the ground, and not in the air" {
-    let s = Simulation.new(laboratory())?
+    let s = Simulation.new(blocks(), .Some(HERO))?
     for _ in 0..30 { s.step(Wish {})? }
     let ground = s.now[HERO].at.y
     let top = ground
@@ -32,8 +34,8 @@ test "the hero jumps from the ground, and not in the air" {
 }
 
 test "the same time in other pieces gives the same world" {
-    let a = Simulation.new(laboratory())?
-    let b = Simulation.new(laboratory())?
+    let a = Simulation.new(blocks(), .Some(HERO))?
+    let b = Simulation.new(blocks(), .Some(HERO))?
     let (steps_a, steps_b): (u64, u64) = (0, 0)
     for _ in 0..60 { steps_a += a.advance(STEP, Wish {})? }
     for _ in 0..400 { if steps_b < steps_a { steps_b += b.advance(0.007, Wish {})? } }

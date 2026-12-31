@@ -1,0 +1,52 @@
+/// Someone with a skeleton: a model, where it stands, and how each of its joints is turned.
+namespace tranfusion_app
+
+/// `local` goes by the joints of the model, each in the frame of its parent.
+struct Figure { model: Model, place: Pose, local: Vec<Pose> }
+
+fn Figure.at_rest(move model: Model, place: Pose) -> Figure {
+    let local: Vec<Pose> = [j.rest for j in model.joints]
+    Figure { model: move model, place, local: move local }
+}
+
+/// `b` as seen from where `a` is seen.
+fn Pose.then(a: Pose, b: Pose) -> Pose { Pose { at: a.at.add(a.turn.apply(b.at)), turn: a.turn.mul(b.turn) } }
+
+/// Where every joint is in the world.
+fn Figure.joints(f: Figure) -> Vec<Pose> {
+    let out = f.local.clone()
+    for i in f.model.order { out[i] = (if f.model.joints[i].parent is .Some(p) { out[p] } else { f.place }).then(f.local[i]) }
+    out
+}
+
+/// What takes each corner at rest to where it is, for each bind.
+fn Figure.palette(f: Figure) -> Vec<Mat4> {
+    let joints = f.joints()
+    [placing(vec3(1.0, 1.0, 1.0), joints[b.joint].turn, joints[b.joint].at).mul(b.inverse) for b in f.model.binds]
+}
+
+@derive(std.Json) priv struct FilePosture { name: str, stance: str, place: Vec<f32>, bones: Vec<str>, local: Vec<Vec<f32>> }
+@derive(std.Json) priv struct FilePostures { fighters: Vec<FilePosture> }
+
+/// A place and then a turn.
+priv fn pose_from(x: [f32]) -> Pose fails { BadFile } {
+    if x.len() != 7 { fail bad("a posture with a place that is not one") }
+    pose_of(x[0..3], x[3..7])
+}
+
+/// Kenji and Ren, as Budopath has them wait in guard.
+fn fighters(folder: str) -> Vec<Figure> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let text = std.sys.Fs.read("$folder/guard.json")?
+    let file = try { std.json.decode_bytes<FilePostures>(text)? } catch { _ => fail bad("postures that are not understood") }
+    let out: Vec<Figure> = []
+    for p in file.fighters {
+        let f = Figure.at_rest(read_glb(std.sys.Fs.read("$folder/${p.name}.glb")?)?, pose_from(p.place)?)
+        if p.bones.len() != p.local.len() { fail bad("a posture that lacks bones") }
+        for i in 0..p.bones.len() {
+            let .Some(joint) = f.model.joint(p.bones[i]) else { fail bad("a posture with a bone that the model lacks") }
+            f.local[joint] = pose_from(p.local[i])?
+        }
+        out.push(move f)
+    }
+    out
+}

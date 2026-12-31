@@ -1,0 +1,54 @@
+/// Pictures in PNG, of 8 bits and without interlacing, which is what the models have.
+namespace tranfusion_app
+
+/// Rows from above, with 4 bytes for each pixel.
+struct Picture { width: u32, height: u32, pixels: Vec<u8> }
+
+@derive(Eq) struct BadFile { what: str }
+
+fn bad(what: str) -> BadFile { BadFile { what: what.clone() } }
+
+priv fn paeth(a: i32, b: i32, c: i32) -> i32 {
+    let p = a + b - c
+    let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs())
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+fn read_png(file: [u8]) -> Picture fails { BadFile } {
+    if file.len() < 33 || file[0] != 0x89 || file[1] != 0x50 { fail bad("this is not a PNG") }
+    let packed = std.bytes.Bytes.new()
+    let (width, height, channels): (u64, u64, u64) = (0, 0, 0)
+    let r = std.bytes.Reader.new(file[8..])
+    while r.u32_be() is .Some(size) {
+        let (.Some(kind), .Some(data)) = (r.u32_be(), r.take(size.to_u64())) else { fail bad("a PNG that is cut") }
+        let _ = r.skip(4)
+        if kind == 0x49484452 && data.len() == 13 {
+            let h = std.bytes.Reader.new(data)
+            width = (h.u32_be() ?? 0).to_u64()
+            height = (h.u32_be() ?? 0).to_u64()
+            if data[8] != 8 || data[12] != 0 { fail bad("a PNG of a kind that is not read") }
+            channels = match data[9] { 2 => 3, 6 => 4, _ => fail bad("a PNG of a kind that is not read") }
+        } else if kind == 0x49444154 { packed.push_bytes(data) } else if kind == 0x49454e44 { break }
+    }
+    if width == 0 || height == 0 || width > 8192 || height > 8192 { fail bad("a PNG of a size that is not read") }
+    let row = width * channels
+    let rows = try { std.compress.deflate.inflate_zlib(packed, .{ max_out: (row + 1) * height })? } catch { _ => fail bad("a PNG that does not unpack") }
+    if rows.len() != (row + 1) * height { fail bad("a PNG that is cut") }
+    let flat = Vec.filled(row * height, 0u8)
+    for y in 0..height {
+        let filter = rows[y * (row + 1)]
+        if filter > 4 { fail bad("a PNG with a filter that does not exist") }
+        for x in 0..row {
+            let a = if x >= channels { flat[y * row + x - channels].to_i32() } else { 0i32 }
+            let b = if y > 0 { flat[(y - 1) * row + x].to_i32() } else { 0i32 }
+            let c = if x >= channels && y > 0 { flat[(y - 1) * row + x - channels].to_i32() } else { 0i32 }
+            let guess = match filter { 0 => 0i32, 1 => a, 2 => b, 3 => (a + b) / 2, _ => paeth(a, b, c) }
+            flat[y * row + x] = ((rows[y * (row + 1) + 1 + x].to_i32() + guess) & 255).to_u8()
+        }
+    }
+    let pixels: Vec<u8> = Vec.with_capacity(width * height * 4)
+    for i in 0..(width * height) {
+        for k in 0u64..4 { pixels.push(if k < channels { flat[i * channels + k] } else { 255u8 }) }
+    }
+    Picture { width: width.to_u32(), height: height.to_u32(), pixels }
+}

@@ -1,7 +1,9 @@
 /// Tranfusion, as a native program:
 ///
-/// - `tranfusion` opens the window.
+/// - `tranfusion` opens the window, with Kenji and Ren on the tatami.
+/// - `tranfusion laboratory` opens it with blocks and balls to push.
 /// - `tranfusion shot out.rgba 90` writes the pixels of the scene after 90 steps, 1280 by 720 with 4 bytes each, without a window.
+///   `laboratory` can follow.
 namespace tranfusion_app
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
@@ -9,13 +11,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
         try {
             if std.sys.Env.arg(0) is .Some(what) && what == "shot" {
                 let steps = std.num.parse_u64(std.sys.Env.arg(2) ?? "0")?
-                std.sys.Fs.write(std.sys.Env.arg(1) ?? "shot.rgba", shot(steps)?)?
-            } else { play()? }
+                std.sys.Fs.write(std.sys.Env.arg(1) ?? "shot.rgba", shot(scene_named(std.sys.Env.arg(3))?, steps)?)?
+            } else { play(scene_named(std.sys.Env.arg(0))?)? }
             0
         } catch {
             bgpu.Error { message, .. } => failed(message)
             bgpu_window.Error { message } => failed(message)
-            std.sys.IoError { .. } => failed("the file could not be written")
+            std.sys.IoError { .. } => failed("a file could not be read or written: the models are in app/assets, from the root of the repository")
+            BadFile { what } => failed("a model cannot be used: $what")
             std.Malformed { .. } => failed("the number of steps is not a number")
             std.Overflow { .. } => failed("the number of steps is too large")
             bbox3d.WorldError.InvalidInput => failed("the scene has numbers that the simulation cannot take")
@@ -23,6 +26,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
             bbox3d.WorldError.StaleId | bbox3d.WorldError.NotStatic | bbox3d.WorldError.WrongJointType => failed("the simulation was asked for something it does not have")
         }
     } }
+}
+
+priv fn scene_named(name: Option<str>) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    if name is .Some(n) && n == "laboratory" { laboratory() } else { dojo()? }
 }
 
 priv fn failed(message: str) -> u8 needs { std.sys.Stdio } {

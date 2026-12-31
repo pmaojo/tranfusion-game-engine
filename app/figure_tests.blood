@@ -1,0 +1,62 @@
+namespace tranfusion_app
+
+@derive(std.Json) priv struct Sample { mesh: str, vertex: u64, at: Vec<f32> }
+@derive(std.Json) priv struct FromGodot { name: str, bones: Vec<str>, world: Vec<Vec<f32>>, skin: Vec<Sample> }
+@derive(std.Json) priv struct AllFromGodot { fighters: Vec<FromGodot> }
+
+priv const FOLDER: str = "app/assets/budopath"
+
+/// Where a corner of a part is in the world, worked out as the shader does.
+priv fn Figure.corner(f: Figure, palette: [Mat4], part: u64, corner: u64) -> Vec3 {
+    let c = f.model.parts[part].corners.view_of()[corner * CORNER_NUMBERS..(corner + 1) * CORNER_NUMBERS]
+    let out = vec3(0.0, 0.0, 0.0)
+    for k in 0u64..4 {
+        let p = palette[c[12 + k].to_u64()].transform([c[0], c[1], c[2], 1.0])
+        out = out.add(vec3(p[0], p[1], p[2]).scale(c[16 + k]))
+    }
+    out
+}
+
+test "the bones and the skin of the fighters are where Godot puts them" {
+    provide { std.sys.Host } {
+        let theirs = std.json.decode_bytes<AllFromGodot>(std.sys.Fs.read("$FOLDER/guard.json")?)?
+        let ours = fighters(FOLDER)?
+        assert ours.len() == 2 && theirs.fighters.len() == 2
+        for i in 0u64..2 {
+            let f = ours[i].clone()
+            let g = theirs.fighters[i].clone()
+            assert g.bones.len() == 65
+            let joints = f.joints()
+            for k in 0..g.bones.len() {
+                let .Some(j) = f.model.joint(g.bones[k]) else { assert false; return }
+                let p = g.world[k]
+                assert joints[j].at.sub(vec3(p[0], p[1], p[2])).length() < 0.0001
+            }
+            let palette = f.palette()
+            assert g.skin.len() > 100
+            for s in g.skin {
+                let .Some(part) = f.model.parts.find_index({ p => p.name == s.mesh }) else { assert false; return }
+                assert f.corner(palette, part, s.vertex).sub(vec3(s.at[0], s.at[1], s.at[2])).length() < 0.0001
+            }
+        }
+    }
+}
+
+test "at rest the binds leave the skin as it was modelled" {
+    provide { std.sys.Host } {
+        let f = Figure.at_rest(read_glb(std.sys.Fs.read("$FOLDER/kenji.glb")?)?, Pose { at: vec3(0.0, 0.0, 0.0), turn: Turn {} })
+        let palette = f.palette()
+        for part in 0..f.model.parts.len() {
+            let c = f.model.parts[part].corners[0..3]
+            assert f.corner(palette, part, 0).sub(vec3(c[0], c[1], c[2])).length() < 0.001
+        }
+    }
+}
+
+test "a file that is cut or wrong is refused" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read("$FOLDER/kenji.glb")?
+        for n in [0u64, 11, 40, 5000, file.len() / 2, file.len() - 1] { assert (try { read_glb(file[0..n])? }).is_err() }
+        assert (try { read_png(file)? }).is_err()
+    }
+}
