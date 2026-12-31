@@ -1,0 +1,165 @@
+/// Jumping: down, a push against the mat, some time in the air with nothing to hold on to, and the knees that take the landing.
+namespace tranfusion_app
+
+@derive(Copy, Eq) enum Phase { Sinks, Pushes, Flies, Lands }
+
+@derive(Copy) struct Leap {
+    phase: Phase = .Sinks
+    time: f32 = 0.0
+    /// Seconds that it sinks, how high it has to get, and where to, on the mat, in meters.
+    sinks: f32
+    rise: f32
+    goes: Vec3
+    /// Height of the mat, and that of the center over it when it began and when it has sunk.
+    floor: f32
+    from: f32
+    low: f32
+}
+
+/// How deep it sinks for each meter that it rises, and at least, in meters.
+priv const DEEP: f32 = 0.45
+priv const DEEP_LEAST: f32 = 0.09
+priv const DEEP_MOST: f32 = 0.26
+/// Cycles per second with which the knees take the landing, and for how long.
+priv const SOFT: f32 = 1.2
+priv const SOFTENS: f32 = 0.45
+/// The most that it pushes or that it takes, in times its weight.
+priv const HARD: f32 = 3.2
+
+fn Judoka.jump(mut j: Judoka, rise: f32, goes: Vec3, sinks: f32, height: f32, floor: f32) {
+    let deep = std.num.clamp(DEEP_LEAST + DEEP * rise, DEEP_LEAST, DEEP_MOST)
+    j.leap = .Some(Leap { sinks: std.num.max(sinks, 0.12f32), rise, goes, floor, from: height, low: height - deep })
+}
+
+/// The speed upwards with which it has to leave the mat.
+fn Leap.leaves(p: Leap) -> f32 { (2.0 * GRAVITY * p.rise).sqrt() }
+
+/// Goes on to the next part of the jump when the one that there is has ended.
+fn Judoka.keep_leaping(mut j: Judoka, s: Sense, dt: f32) {
+    let .Some(p) = j.leap else { return }
+    p.time += dt
+    let (l, r) = (j.sole(s, LEFT_FOOT), j.sole(s, RIGHT_FOOT))
+    let high = s.center[PELVIS].y - p.floor
+    let lowest = std.num.min(l.y, r.y) - p.floor
+    let next = p.phase
+    if p.phase == .Sinks && p.time >= p.sinks { next = .Pushes }
+    // Nothing more to give when the legs are straight, or when it is fast enough.
+    if p.phase == .Pushes && (high >= j.can_rise(s, flat(s.center[PELVIS]), [l, r]) - 0.005 || s.velocity.y >= p.leaves() || lowest > 0.02 || p.time > 0.6) { next = .Flies }
+    if p.phase == .Flies && ((s.velocity.y < 0.0 && lowest < 0.012) || p.time > 1.5) { next = .Lands }
+    if p.phase == .Lands && p.time > SOFTENS {
+        j.leap = .None
+        return
+    }
+    j.leap = .Some(if next == p.phase { p } else { Leap { phase: next, time: 0.0, ..p } })
+}
+
+/// How fast the center has to go faster upwards, against its weight.
+fn Leap.lifts(p: Leap, high: f32, speed: f32, tall: f32, end: f32) -> f32 {
+    if p.phase == .Sinks {
+        let t = std.num.min(p.time / p.sinks, 1.0f32)
+        let (goal, rate) = (p.from + (p.low - p.from) * ease(t), (p.low - p.from) * 6.0 * t * (1.0 - t) / p.sinks)
+        return std.num.clamp((p.low - p.from) * 6.0 * (1.0 - 2.0 * t) / (p.sinks * p.sinks) + 150.0 * (goal - high) + 20.0 * (rate - speed), -0.8 * GRAVITY, (HARD - 1.0) * GRAVITY)
+    }
+    if p.phase == .Pushes {
+        let v = p.leaves()
+        return std.num.clamp((v * v - speed * speed) / (2.0 * std.num.max(end - high, 0.02f32)), 0.0f32, (HARD - 1.0) * GRAVITY)
+    }
+    let w = 2.0 * PI * SOFT
+    std.num.clamp(w * w * (tall - high) - 2.0 * w * speed, -0.7 * GRAVITY, (HARD - 1.0) * GRAVITY)
+}
+
+/// Where it presses so that it leaves with the speed that takes it there.
+fn Leap.presses(p: Leap, s: Sense, high: f32, lifts: f32) -> Vec3 {
+    let away = p.goes.scale(GRAVITY / (2.0 * p.leaves()))
+    let rest = std.num.max(0.24 - p.time, 0.06f32)
+    let faster = away.sub(flat(s.velocity)).scale(1.0 / rest)
+    flat(s.center[PELVIS]).sub(faster.scale(high / (GRAVITY + lifts)))
+}
+
+/// How a foot in the air has to go faster to be under the body as the guard has it.
+fn Judoka.lands_with(j: Judoka, s: Sense, foot: u64, velocity: Vec3, tall: f32, left: f32) -> (Vec3, Vec3) {
+    let forward = j.dachi.forward(j.facing, j.leads_left)
+    let is_front = (foot == LEFT_FOOT) == j.leads_left
+    let on_front = if j.leads_left { left } else { 1.0 - left }
+    // It keeps the feet under where the center is going.
+    let from_center = forward.scale(if is_front { 1.0 - on_front } else { -on_front })
+    let goal = s.center[PELVIS].add(from_center).sub(vec3(0.0, tall, 0.0))
+    let track = AIRBORNE
+    let moves = goal.sub(j.sole(s, foot)).scale(track * track).add(s.velocity.sub(velocity).scale(2.0 * track)).sub(vec3(0.0, GRAVITY, 0.0))
+    let turn = Turn.about(UP, j.dachi.toes(j.facing, j.leads_left, foot))
+    (moves, turn.mul(s.turn[foot].inverse()).vector().scale(track * track).sub(s.spin[foot].scale(2.0 * track)))
+}
+priv const AIRBORNE: f32 = 22.0
+
+/// What came of a jump.
+@derive(Copy) struct Jumped {
+    stands: bool
+    /// Meters that the lowest sole got from the mat, that the center rose from how it stood, and that it went ahead.
+    clear: f32
+    rose: f32
+    ahead: f32
+    /// Seconds with no foot on the mat.
+    flew: f32
+    feet_off: f32
+}
+
+/// Someone alone does a jump some times, after a light push. With `tells`, says how it goes.
+fn try_jump(figure: Figure, waza: Waza, times: u64, skill: Skill, nudge: u64, tells: bool) -> Jumped needs { std.sys.Stdio } fails { bbox3d.WorldError, std.sys.IoError } {
+    let world = bbox3d.World.new(bbox3d.WorldDef { gravity: .{ y: -9.81 } })?
+    let mat = world.create_body(bbox3d.BodyDef { position: bbox3d.Pos.new(0.0, -0.5, 0.0) })?
+    let _ = world.create_hull(mat, .{}, bbox3d.Hull.from_box(20.0, 0.5, 20.0))?
+    let people: Vec<Judoka> = [Judoka.new(mut world, figure)?]
+    people[0].skill = skill
+    let head = people[0].now[HEAD].at.y
+    if nudge > 0 { people[0].push(towards(0.9 * nudge.to_f32()).scale(0.25 * people[0].kilograms)) }
+    for _ in 0..45 { step_with(mut world, mut people)? }
+    let (from, yaw) = (people[0].sense(world)?.center[PELVIS], people[0].facing)
+    let out = Jumped { stands: true, clear: 0.0, rose: 0.0, ahead: 0.0, flew: 0.0, feet_off: 0.0 }
+    for _ in 0..times {
+        people[0].start(world, waza)?
+        for i in 0u64..150 {
+            step_with(mut world, mut people)?
+            let j = people[0].clone()
+            let s = j.sense(world)?
+            let (l, r) = (j.sole(s, LEFT_FOOT), j.sole(s, RIGHT_FOOT))
+            let low = std.num.min(l.y, r.y)
+            out.clear = std.num.max(out.clear, low)
+            out.rose = std.num.max(out.rose, s.center[PELVIS].y - from.y)
+            if low > 0.02 { out.flew += 1.0 / 60.0 }
+            if tells && i % 3 == 0 {
+                let phase = if j.leap is .Some(p) { match p.phase { .Sinks => "sinks", .Pushes => "pushes", .Flies => "flies", .Lands => "lands" } } else { "-" }
+                let what = if j.step is .Some(x) { if x.foot == LEFT_FOOT { "L" } else { "R" } } else { "-" }
+                say("$i $phase: center ${seen(s.center[PELVIS].sub(from), yaw)} high ${(s.center[PELVIS].y * 100.0).round()} speed ${(s.velocity.y * 100.0).round()} | L ${seen(l.sub(from), yaw)} up ${(l.y * 100.0).round()} | R ${seen(r.sub(from), yaw)} up ${(r.y * 100.0).round()} | step $what tilt ${(s.turn[PELVIS].apply(UP).y.acos() * 180.0 / PI).round()}")?
+            }
+            if j.now[HEAD].at.y < 0.6 * head { return Jumped { stands: false, ..out } }
+        }
+    }
+    let j = people[0].clone()
+    let s = j.sense(world)?
+    let (l, r) = (flat(j.sole(s, LEFT_FOOT)), flat(j.sole(s, RIGHT_FOOT)))
+    let forward = if j.leads_left { l.sub(r) } else { r.sub(l) }
+    Jumped { ahead: s.center[PELVIS].sub(from).dot(towards(yaw)), feet_off: forward.sub(j.dachi.forward(j.facing, j.leads_left)).length(), ..out }
+}
+
+const JUMPS: [str; 2] = ["jump", "jump-ahead"]
+
+/// Says how both jump, twice in a row and after light pushes.
+fn jump_all() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    for f in fighters(FIGHTERS)? {
+        for name in JUMPS {
+            let (whole, clear, rose, ahead, flew, off): (u64, f32, f32, f32, f32, f32) = (0, 1.0, 0.0, 0.0, 0.0, 0.0)
+            for nudge in 0..NUDGES {
+                let o = try_jump(f, waza_named(name)?, 2, .{}, nudge, false)?
+                if !o.stands { continue }
+                whole += 1
+                clear = std.num.min(clear, o.clear)
+                rose = std.num.max(rose, o.rose)
+                ahead += 0.5 * o.ahead
+                flew = std.num.max(flew, 0.5 * o.flew)
+                off = std.num.max(off, o.feet_off)
+            }
+            let n = std.num.max(whole, 1).to_f32()
+            say("${f.kilograms} kg, $name: $whole of $NUDGES stand; soles at least $clear m up, center up to $rose m, $flew s in the air, ${ahead / n} m ahead each, feet $off m off")?
+        }
+    }
+}

@@ -44,6 +44,8 @@ struct Judoka {
     is_kamae: bool = true
     changing: Option<Change> = .None
     pivots: [Option<Pivot>; 2] = [.None, .None]
+    /// The jump that it is in.
+    leap: Option<Leap> = .None
     /// Where it brings its weight before it lifts a foot.
     leans: Option<Vec3> = .None
     /// Where the foot that is going to step will land: it has to be low enough by then.
@@ -290,6 +292,7 @@ fn Judoka.let_go(mut j: Judoka) {
     j.step = .None
     j.doing = .None
     j.changing = .None
+    j.leap = .None
     for i in 0..j.muscles.len() { for a in 0u64..3 { for g in 0u64..2 { j.muscles[i][a][g].asked = 0.0 } } }
 }
 

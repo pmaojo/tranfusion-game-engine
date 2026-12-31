@@ -3,7 +3,7 @@
 namespace tranfusion_app
 
 /// The hands and feet are named by the guard: the front one is the nearest to the rival.
-@derive(Copy, Eq) enum What { Hips, Shoulders, RearFist, FrontFist, Weight, Guard, FrontFoot, RearFoot, Face, Stance }
+@derive(Copy, Eq) enum What { Hips, Shoulders, RearFist, FrontFist, Weight, Guard, FrontFoot, RearFoot, Face, Stance, Jump }
 
 /// What a foot does: goes some way, goes where the guard has it, passes the other one, or turns in its place.
 @derive(Copy, Eq) enum How { Ahead, ToGuard, Passes, Pivots }
@@ -54,7 +54,7 @@ fn read_waza(name: str, text: str) -> Waza fails { BadFile } {
         let aim = Aim { part: .Guard, from: number(times[0], line)?, until: number(times[1], line)? }
         if aim.until <= aim.from { fail BadFile { what: "${bad}it ends before it begins" } }
         let next: u64 = 2
-        if words[1] == "hips" { aim.part = .Hips } else if words[1] == "shoulders" { aim.part = .Shoulders } else if words[1] == "weight" { aim.part = .Weight } else if words[1] == "face" { aim.part = .Face } else if words[1] == "stance" {
+        if words[1] == "hips" { aim.part = .Hips } else if words[1] == "shoulders" { aim.part = .Shoulders } else if words[1] == "weight" { aim.part = .Weight } else if words[1] == "face" { aim.part = .Face } else if words[1] == "jump" { aim.part = .Jump } else if words[1] == "stance" {
             aim.part = .Stance
             if words.len() < 3 { fail BadFile { what: "${bad}say which stance, or guard" } }
             if words[2] != "guard" {
@@ -83,11 +83,15 @@ fn read_waza(name: str, text: str) -> Waza fails { BadFile } {
                 fail BadFile { what: "${bad}${words[3]} is not jodan, chudan, gedan or hikite" }
             }
             next = 4
-        } else if words[1] != "guard" { fail BadFile { what: "$bad${words[1]} is not hips, shoulders, weight, face, stance, rear or front fist, rear or front foot, or guard" } }
+        } else if words[1] != "guard" { fail BadFile { what: "$bad${words[1]} is not hips, shoulders, weight, face, stance, jump, rear or front fist, rear or front foot, or guard" } }
         if next == 2 && aim.part != .Guard || next == 4 && (aim.part == .RearFist || aim.part == .FrontFist) && aim.place != .Hikite {
             if next >= words.len() { fail BadFile { what: "${bad}it needs how much" } }
             aim.much = number(words[next], line)?
             next += 1
+        }
+        if aim.part == .Jump && next + 1 < words.len() && words[next] == "ahead" {
+            aim.aside = number(words[next + 1], line)?
+            next += 2
         }
         // The feet stay, and the one behind is in front when it looks to the other side.
         if aim.part == .Face && next < words.len() && words[next] == "switches" {
@@ -112,13 +116,14 @@ priv fn neat(x: f32, k: f32) -> f32 { (x * k).round() / k }
 fn Waza.write(w: Waza) -> str {
     let out = ""
     for a in w.aims {
-        let what = match a.part { .Hips => "hips", .Shoulders => "shoulders", .RearFist => "rear fist", .FrontFist => "front fist", .Weight => "weight", .Guard => "guard", .FrontFoot => "front foot", .RearFoot => "rear foot", .Face => "face", .Stance => "stance" }
+        let what = match a.part { .Hips => "hips", .Shoulders => "shoulders", .RearFist => "rear fist", .FrontFist => "front fist", .Weight => "weight", .Guard => "guard", .FrontFoot => "front foot", .RearFoot => "rear foot", .Face => "face", .Stance => "stance", .Jump => "jump" }
         out = "$out${neat(a.from, 1000.0)}-${neat(a.until, 1000.0)}  $what"
         let is_fist = a.part == .RearFist || a.part == .FrontFist
         if is_fist { out = "$out ${match a.place { .Jodan => "jodan", .Chudan => "chudan", .Gedan => "gedan", .Hikite => "hikite" }}" }
         if a.part == .FrontFoot || a.part == .RearFoot {
             out = "$out ${match a.how { .Ahead => "ahead ${neat(a.much, CENTS)} aside ${neat(a.aside, CENTS)}", .ToGuard => "to guard", .Passes => "passes", .Pivots => "pivots" }}"
         } else if a.part == .Stance { out = "$out ${name_of(a.dachi)}" } else if a.part != .Guard && !(is_fist && a.place == .Hikite) { out = "$out ${neat(a.much, CENTS)}" }
+        if a.part == .Jump && a.aside != 0.0 { out = "$out ahead ${neat(a.aside, CENTS)}" }
         if a.part == .Face && a.how == .Passes { out = "$out switches" }
         if a.arrives != 0.0 { out = "$out arrives ${neat(a.arrives, CENTS)}" }
         out = "$out\n"
