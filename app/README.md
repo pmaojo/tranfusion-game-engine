@@ -1,8 +1,8 @@
 # Tranfusion, app nativa
 
 Una ventana con Kenji y Ren, los luchadores de Budopath, en guardia sobre el tatami. bbox3d mueve los objetos a 60 pasos por segundo y bgpu
-lo dibuja todo con sombras. Todo es Blood. Con F se quedan sin fuerza y caen:
-son cuerpos simulados que aún no saben tenerse en pie.
+lo dibuja todo con sombras. Todo es Blood. Son cuerpos simulados que se tienen en pie con sus músculos: con E los empujas y con F se quedan
+sin fuerza y caen.
 
 Necesita Blood 0.0.25 en el PATH. Desde la raíz del repositorio:
 
@@ -23,7 +23,8 @@ esferas, la única con algo que mover con el teclado.
 | Arrastrar con el botón izquierdo | Gira la cámara |
 | Arrastrar con el botón derecho | Desplaza la cámara |
 | Rueda | Acerca y aleja |
-| F | Suelta a los luchadores: se quedan sin fuerza y caen |
+| E | Empuja a los luchadores hacia atrás por el pecho |
+| F | Los deja sin fuerza, y caen |
 | P, N | Pausa, y un paso cada vez en pausa |
 | R, H | Reinicia la escena, y la cámara |
 | Escape | Sale |
@@ -45,10 +46,27 @@ Cada luchador son 16 segmentos con masa ([anatomy.blood](anatomy.blood)), unidos
 
 Las pruebas miden que cae a 9,81 m/s² haga lo que haga con los músculos, que no gana energía, que las articulaciones no se abren más de 5 mm en
 una caída ni pasan de su rango más de 6°, y que acaba quieto. Con todos los músculos al 60 % en el aire, el error de cálculo le da un giro de
-unos 10° por segundo, que debería ser cero.
+unos 12° por segundo, que debería ser cero.
 
 Las proporciones de masa son de Winter, y la fuerza de cadera, rodilla, tobillo, tronco y hombro, de los estudios que reunió Budopath. Son
 propuestas, sin fuente: los pesos (81 y 63 kg), el resto de fuerzas y todas las velocidades.
+
+## El equilibrio
+
+Nada los sujeta. En cada instante ([balance.blood](balance.blood)) el luchador nota hacia dónde está cayendo y elige dónde apretar con cada pie, siempre
+dentro de la planta. Luego calcula de una vez el esfuerzo de todas las articulaciones ([effort.blood](effort.blood)), porque lo que levanta el
+pecho gira la pelvis al revés, y se lo pide a los músculos. Si las plantas no bastan, da un paso hacia donde cae.
+
+`./target/tranfusion-app measure` mide cuánto aguantan: 20 segundos en guardia, y el mayor empujón en el pecho, de 0,2 s, que resisten hacia cada
+lado. `./target/tranfusion-app learn 1 12` busca mejores números para el controlador probando, sin ventana, desde la semilla 1 y en 12 rondas. Es
+una búsqueda al azar que se queda con lo que mejor aguanta, sin red neuronal.
+
+| Empujón que aguanta | Atrás | Adelante | Izquierda | Derecha |
+|---|---|---|---|---|
+| Kenji, 81 kg | 360 N | 380 N | 180 N | 220 N |
+| Ren, 63 kg | 240 N | 140 N | 180 N | 120 N |
+
+Cerca de esos límites el resultado cambia con muy poco. Las pruebas exigen 1,5 N por kilo hacia cualquier lado.
 
 ## Datos para el movimiento
 

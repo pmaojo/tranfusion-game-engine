@@ -11,6 +11,9 @@ priv const JUMP_SPEED: f32 = 5.5
 /// What the person asks of the hero. `x` and `z` are a direction on the ground, of length 1 at most.
 @derive(Copy) struct Wish { x: f32 = 0.0, z: f32 = 0.0, jumps: bool = false }
 
+/// Newtons for each kilogram.
+priv const PUSH: f32 = 2.2
+
 struct Simulation {
     things: Vec<Thing>
     priv hero: Option<u64>
@@ -29,6 +32,17 @@ struct Simulation {
 fn Simulation.release(mut s: Simulation, figures: [Figure]) fails { bbox3d.WorldError } {
     if !s.people.is_empty() { return }
     for f in figures { s.people.push(Judoka.new(mut s.world, f)?) }
+}
+
+/// The muscles of everyone stop.
+fn Simulation.let_go(mut s: Simulation) { for i in 0..s.people.len() { s.people[i].let_go() } }
+
+/// Pushes everyone back from where they look, by what they weigh.
+fn Simulation.shove(mut s: Simulation) {
+    for i in 0..s.people.len() {
+        let back = s.people[i].now[PELVIS].turn.apply(vec3(0.0, 0.0, -1.0))
+        s.people[i].push(vec3(back.x, 0.0, back.z).normalize().scale(s.people[i].kilograms * PUSH))
+    }
 }
 
 /// Puts the figures where their bodies are now.

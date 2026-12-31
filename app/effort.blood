@@ -1,0 +1,157 @@
+/// What each joint has to do so that the whole body moves as wanted. Everything is solved at once, because everything pushes on
+/// everything: what lifts the chest turns the pelvis the other way.
+namespace tranfusion_app
+
+/// A way in which the body can move: along or about an axis, taking with it a segment and all that follows it.
+@derive(Copy) struct Freedom {
+    segment: u64
+    axis: Vec3
+    at: Vec3
+    turns: bool
+    /// How fast it should go faster, and how much that matters against the others.
+    wanted: f32
+    matters: f32
+}
+
+/// What a foot does: carries the body with a force at a point, or goes somewhere in the air.
+@derive(Copy) struct Footing {
+    foot: u64
+    sole: Vec3
+    force: Vec3
+    at: Vec3
+    /// The part of the weight that it carries.
+    share: f32
+    /// How the sole should go faster, and how the foot should turn faster.
+    moves: Vec3
+    turns: Vec3
+}
+
+/// The feet matter most, then what the ground gives, and then the figure.
+priv const FEET: f32 = 50.0
+priv const GROUND: f32 = 10.0
+/// Squared meters: what a turn of the foot matters against a move of it.
+priv const FOOT_TURN: f32 = 0.02
+
+/// How a point goes faster when this freedom does.
+priv fn Freedom.moves(f: Freedom, p: Vec3) -> Vec3 { if f.turns { f.axis.cross(p.sub(f.at)) } else { f.axis } }
+
+/// What a force at a point does on this freedom.
+priv fn Freedom.takes(f: Freedom, force: Vec3, p: Vec3) -> f32 { f.moves(p).dot(force) }
+
+priv fn Judoka.has(j: Judoka, segment: u64, part: u64) -> bool {
+    let up = Option.Some(part)
+    while up is .Some(i) {
+        if i == segment { return true }
+        up = j.segments[i].parent
+    }
+    false
+}
+
+/// The torque on each freedom. The first six are the body as a whole, which nothing but the ground can move.
+fn Judoka.efforts(j: Judoka, s: Sense, ways: Vec<Freedom>, feet: Vec<Footing>) -> Vec<f32> {
+    let n = ways.len()
+    let after: Vec<bool> = Vec.filled(n * j.segments.len(), false)
+    for a in 0..n { for i in 0..j.segments.len() { after[a * j.segments.len() + i] = j.has(ways[a].segment, i) } }
+    let count = j.segments.len()
+
+    // How hard it is to move each freedom, and how much each one drags the others.
+    let mass: Vec<f32> = Vec.filled(n * n, 0.0)
+    // What each one has to give: the weight, less what the ground carries.
+    let carries: Vec<f32> = []
+    for a in 0..n {
+        let (deep, i) = (ways[a], ways[a].segment)
+        for b in 0..a + 1 {
+            let other = ways[b]
+            if !after[b * count + i] { continue }
+            let force = other.moves(s.center[i]).scale(s.mass[i])
+            let about = if other.turns { s.resists(i, other.axis) } else { vec3(0.0, 0.0, 0.0) }
+            let m = deep.takes(force, s.center[i]) + (if deep.turns { deep.axis.dot(about) } else { 0.0 })
+            mass[a * n + b] = m
+            mass[b * n + a] = m
+        }
+        let load = deep.takes(vec3(0.0, s.mass[i] * GRAVITY, 0.0), s.center[i])
+        for f in feet { if after[a * count + f.foot] { load -= deep.takes(f.force, f.at) } }
+        carries.push(load)
+    }
+
+    // The movement that misses the least of what is wanted.
+    let left: Vec<f64> = Vec.filled(n * n, 0.0)
+    let right: Vec<f64> = Vec.filled(n, 0.0)
+    let row: Vec<f32> = Vec.filled(n, 0.0)
+    for a in 0..n {
+        let k = ways[a].matters * mass[a * n + a]
+        left[a * n + a] += k.to_f64()
+        right[a] += (k * ways[a].wanted).to_f64()
+    }
+    for f in feet {
+        for (axis, moves, turns) in [(vec3(1.0, 0.0, 0.0), f.moves.x, f.turns.x), (vec3(0.0, 1.0, 0.0), f.moves.y, f.turns.y), (vec3(0.0, 0.0, 1.0), f.moves.z, f.turns.z)] {
+            for a in 0..n { row[a] = if after[a * count + f.foot] { ways[a].moves(f.sole).dot(axis) } else { 0.0 } }
+            ask(mut left, mut right, row, moves, FEET * j.kilograms)
+            for a in 0..n { row[a] = if after[a * count + f.foot] && ways[a].turns { ways[a].axis.dot(axis) } else { 0.0 } }
+            ask(mut left, mut right, row, turns, FEET * FOOT_TURN * j.kilograms)
+        }
+    }
+    for a in 0u64..6 {
+        for b in 0..n { row[b] = mass[a * n + b] }
+        ask(mut left, mut right, row, -carries[a], GROUND / mass[a * n + a])
+    }
+    solve(mut left, mut right)
+
+    let gives: Vec<f32> = []
+    for a in 0..n {
+        let sum = carries[a]
+        for b in 0..n { sum += mass[a * n + b] * right[b].to_f32() }
+        gives.push(sum)
+    }
+    // What the ground has to give besides, through the feet that carry.
+    let (force, about) = (vec3(gives[0], gives[1], gives[2]), vec3(gives[3], gives[4], gives[5]))
+    for f in feet { about = about.sub(f.at.sub(ways[3].at).cross(force.scale(f.share))) }
+    for a in 6..n {
+        for f in feet {
+            if !after[a * count + f.foot] { continue }
+            gives[a] -= ways[a].takes(force.scale(f.share), f.at) + ways[a].axis.dot(about) * f.share
+        }
+    }
+    gives
+}
+
+/// Asks for `row` times the movement to be `wanted`.
+priv fn ask(mut left: Vec<f64>, mut right: Vec<f64>, row: Vec<f32>, wanted: f32, matters: f32) {
+    let n = row.len()
+    for a in 0..n {
+        if row[a] == 0.0 { continue }
+        let k = matters * row[a]
+        right[a] += (k * wanted).to_f64()
+        for b in 0..a + 1 { left[a * n + b] += (k * row[b]).to_f64() }
+    }
+}
+
+/// Leaves in `right` what `left` turns into it. `left` is symmetric, only its lower half is read, and it is spent.
+priv fn solve(mut left: Vec<f64>, mut right: Vec<f64>) {
+    let n = right.len()
+    for a in 0..n {
+        for b in 0..a + 1 {
+            let sum = left[a * n + b]
+            for c in 0..b { sum -= left[a * n + c] * left[b * n + c] }
+            left[a * n + b] = if a == b { std.num.max(sum, 0.000000001f64).sqrt() } else { sum / left[b * n + b] }
+        }
+    }
+    for a in 0..n {
+        let sum = right[a]
+        for c in 0..a { sum -= left[a * n + c] * right[c] }
+        right[a] = sum / left[a * n + a]
+    }
+    for m in 1..n + 1 {
+        let a = n - m
+        let sum = right[a]
+        for c in a + 1..n { sum -= left[c * n + a] * right[c] }
+        right[a] = sum / left[a * n + a]
+    }
+}
+
+test "three equations are solved" {
+    let left: Vec<f64> = [4.0, 0.0, 0.0, 2.0, 5.0, 0.0, 1.0, 3.0, 6.0]
+    let right: Vec<f64> = [4.0 + 4.0 + 3.0, 2.0 + 10.0 + 9.0, 1.0 + 6.0 + 18.0]
+    solve(mut left, mut right)
+    for i in 0u64..3 { assert (right[i] - (i + 1).to_f64()).abs() < 0.000001 }
+}

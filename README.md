@@ -12,7 +12,7 @@ sigue siendo la jugable hasta que esta la iguale.
 - [x] **2. Dos luchadores:** carga de GLB, esqueletos y posturas de Kenji y Ren sobre el tatami.
 - [ ] **3. Cuerpos simulados,** sin fuerzas invisibles ni posturas impuestas:
   - [x] **Cuerpo:** masas, límites articulares y músculos opuestos que tardan en activarse y se cansan.
-  - [ ] **En pie:** aguanta en guardia solo con los pies, resiste empujones y da un paso si hace falta.
+  - [x] **En pie:** aguanta en guardia solo con los pies, resiste empujones y da un paso si hace falta.
   - [ ] **Tsuki:** escrito como intención, con la fuerza desde el suelo.
   - [ ] **Parada:** el rival ve el golpe, reacciona con retraso humano y lo desvía por contacto.
 - [ ] **4. Combate jugable:** agarres del judogi que se tensan y resbalan, derribos y caídas, reglas y rival.

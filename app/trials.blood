@@ -1,0 +1,145 @@
+/// Tries that measure what a body can do, with no window.
+namespace tranfusion_app
+
+/// What was left of someone after a while.
+@derive(Copy, std.Show) struct Outcome {
+    /// Whether they stand, and seconds that they stood.
+    stands: bool
+    seconds: f32
+    /// Meters that the head went down, and that the center of mass went away.
+    sank: f32
+    moved: f32
+    /// How far the pelvis, the trunk and the arms were from the guard, on average, in radians.
+    bent: f32
+    /// Of the center of mass at the end.
+    speed: f32
+    /// The most that any muscle is tired.
+    tired: f32
+}
+
+priv fn Judoka.bent_from(j: Judoka, guard: Stance) -> f32 {
+    let (sum, count) = (guard.pelvis.mul(j.now[PELVIS].turn.inverse()).vector().length(), 1.0f32)
+    for i in 1..j.segments.len() {
+        // The legs are free to do what the feet need.
+        let .Some(p) = j.segments[i].parent else { continue }
+        if (i >= LEFT_FOOT - 2 && i <= LEFT_FOOT) || i >= RIGHT_FOOT - 2 { continue }
+        sum += guard.bends[i].mul(j.now[p].turn.inverse().mul(j.now[i].turn).inverse()).vector().length()
+        count += 1.0
+    }
+    sum / count
+}
+
+/// A figure alone on a mat, pushed after a second.
+fn try_push(figure: Figure, skill: Skill, push: Vec3, seconds: f32) -> Outcome fails { bbox3d.WorldError } {
+    let world = bbox3d.World.new(bbox3d.WorldDef { gravity: .{ y: -9.81 } })?
+    let mat = world.create_body(bbox3d.BodyDef { position: bbox3d.Pos.new(0.0, -0.5, 0.0) })?
+    let _ = world.create_hull(mat, .{}, bbox3d.Hull.from_box(20.0, 0.5, 20.0))?
+    let people: Vec<Judoka> = [Judoka.new(mut world, figure)?]
+    people[0].skill = skill
+    let (from, head) = (people[0].sense(world)?.center[PELVIS], people[0].now[HEAD].at.y)
+    let steps = (seconds * 60.0).to_u64()
+    let stood = steps
+    let guard = people[0].stance(world)?
+    let bent: f32 = 0.0
+    for i in 0..steps {
+        if i == 60 { people[0].push(push) }
+        step_with(mut world, mut people)?
+        bent += people[0].bent_from(guard) / steps.to_f32()
+        if stood == steps && people[0].now[HEAD].at.y < head * 0.7 { stood = i }
+    }
+    let end = people[0].sense(world)?
+    let away = end.center[PELVIS].sub(from)
+    let tired: f32 = 0.0
+    for m in people[0].muscles { for a in m { for g in a { tired = std.num.max(tired, g.tired) } } }
+    Outcome {
+        stands: stood == steps, seconds: stood.to_f32() / 60.0, sank: head - people[0].now[HEAD].at.y, moved: (away.x * away.x + away.z * away.z).sqrt(),
+        speed: end.velocity.length(), tired, bent,
+    }
+}
+
+/// How both stand, and the hardest push that each one takes from every side, in newtons.
+fn measure(skill: Skill) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    for f in fighters(FIGHTERS)? {
+        say("${f.kilograms} kg: ${try_push(f, skill, vec3(0.0, 0.0, 0.0), 20.0)?}")?
+        // From where they look: what is ahead of them and to their left.
+        let ahead = f.place.turn.apply(vec3(0.0, 0.0, 1.0))
+        let left = f.place.turn.apply(vec3(1.0, 0.0, 0.0))
+        for (name, way) in [("back", ahead.scale(-1.0)), ("forward", ahead), ("left", left), ("right", left.scale(-1.0))] {
+            let most: f32 = 0.0
+            for i in 1..41 {
+                let n = i.to_f32() * 20.0
+                if !try_push(f, skill, way.scale(n), 5.0)?.stands { break }
+                most = n
+            }
+            say("  $name: $most N")?
+        }
+    }
+}
+
+/// How badly a skill does: falls first, and then sinking, drifting, swinging and tiring.
+priv fn cost(people: [Figure], skill: Skill, hardest: f32) -> f32 fails { bbox3d.WorldError } {
+    let sum: f32 = 0.0
+    for f in people {
+        let (ahead, left) = (f.place.turn.apply(vec3(0.0, 0.0, 1.0)), f.place.turn.apply(vec3(1.0, 0.0, 0.0)))
+        for (way, part) in [(ahead, 0.0f32), (ahead, 1.0f32), (ahead, -1.0f32), (left, 1.0f32), (left, -1.0f32), (ahead, -0.5f32), (left, 0.5f32), (left, -0.5f32)] {
+            let n = hardest * part * f.kilograms / 81.0
+            let o = try_push(f, skill, way.scale(n), if part == 0.0 { 12.0 } else { 5.0 })?
+            sum += if o.stands { o.bent * 12.0 + o.sank.abs() * 3.0 + o.moved + o.speed + o.tired } else { 10.0 - o.seconds * 0.5 }
+        }
+    }
+    sum
+}
+
+/// Numbers around 0 that look random: most within 1.
+@derive(Copy) priv struct Dice { state: u64 }
+priv fn Dice.next(mut d: Dice) -> f32 {
+    let sum: f32 = 0.0
+    for _ in 0..12 {
+        d.state = d.state ^ (d.state << 13)
+        d.state = d.state ^ (d.state >> 7)
+        d.state = d.state ^ (d.state << 17)
+        sum += ((d.state >> 40).to_f32()) / 16777216.0
+    }
+    sum - 6.0
+}
+
+/// Learns by trying: varies the skill, keeps what stands best, and tries around that, with pushes that grow. `seed` is not 0.
+fn learn(seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    let people = fighters(FIGHTERS)?
+    let dice = Dice { state: 0x9E3779B97F4A7C15 ^ (seed << 20) }
+    let middle = Skill {}.numbers()
+    let spread: [f32; 16] = [0.0; 16]
+    for i in 0..SKILL_NUMBERS { spread[i] = middle[i] * 0.4 + 0.01 }
+    let best = Skill {}
+    for round in 0..rounds {
+        let hardest = 80.0 + 240.0 * round.to_f32() / rounds.to_f32()
+        let tries: Vec<(f32, [f32; 16])> = []
+        for n in 0u64..20 {
+            let x = middle
+            if n > 0 { for i in 0..SKILL_NUMBERS { x[i] += spread[i] * dice.next() } }
+            let skill = Skill.from_numbers(x)
+            tries.push((cost(people, skill, hardest)?, skill.numbers()))
+        }
+        // The five that did best say where to try next.
+        for k in 0u64..5 {
+            let least = k
+            for n in k..tries.len() { if tries[n].0 < tries[least].0 { least = n } }
+            let (a, b) = (tries[k], tries[least])
+            tries[k] = b
+            tries[least] = a
+        }
+        best = Skill.from_numbers(tries[0].1)
+        for i in 0..SKILL_NUMBERS {
+            let (sum, squares): (f32, f32) = (0.0, 0.0)
+            for k in 0u64..5 { sum += tries[k].1[i] / 5.0 }
+            for k in 0u64..5 { squares += (tries[k].1[i] - sum) * (tries[k].1[i] - sum) / 5.0 }
+            middle[i] = sum
+            spread[i] = squares.sqrt() * 1.1 + 0.02 * (MOST[i] - LEAST[i]) * (1.0 - round.to_f32() / rounds.to_f32())
+        }
+        say("$round: ${tries[0].0} at $hardest N")?
+    }
+    say("$best")?
+    measure(best)?
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }

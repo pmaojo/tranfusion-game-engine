@@ -3,6 +3,8 @@
 /// - `tranfusion` opens the window, with Kenji and Ren on the tatami.
 /// - `tranfusion fall` opens it with their muscles let go.
 /// - `tranfusion laboratory` opens it with blocks and balls to push.
+/// - `tranfusion measure` tells how well they stand, without a window.
+/// - `tranfusion learn 1 20` looks for a better way to stand, from the seed 1 and in 20 rounds.
 /// - `tranfusion shot out.rgba 90` writes the pixels of the scene after 90 steps, 1280 by 720 with 4 bytes each, without a window.
 ///   `fall` or `laboratory` can follow.
 namespace tranfusion_app
@@ -13,6 +15,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
             if std.sys.Env.arg(0) is .Some(what) && what == "shot" {
                 let steps = std.num.parse_u64(std.sys.Env.arg(2) ?? "0")?
                 std.sys.Fs.write(std.sys.Env.arg(1) ?? "shot.rgba", shot(scene_named(std.sys.Env.arg(3))?, steps)?)?
+            } else if std.sys.Env.arg(0) is .Some(what) && what == "measure" { measure(.{})? } else if std.sys.Env.arg(0) is .Some(what) && what == "learn" {
+                learn(std.num.parse_u64(std.sys.Env.arg(1) ?? "1")?, std.num.parse_u64(std.sys.Env.arg(2) ?? "20")?)?
             } else { play(scene_named(std.sys.Env.arg(0))?)? }
             0
         } catch {

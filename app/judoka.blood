@@ -9,6 +9,9 @@ priv const LIGAMENT_HERTZ: f32 = 100.0
 /// And how stiff it is against coming apart. With the 60 of any joint, a fall opens some by 2 cm.
 priv const SOCKET_HERTZ: f32 = 240.0
 
+/// `middle` is on its underside.
+@derive(Copy) struct Sole { middle: Vec3, half: Vec3 }
+
 struct Judoka {
     segments: Vec<Segment>
     bodies: Vec<bbox3d.BodyId>
@@ -16,11 +19,18 @@ struct Judoka {
     /// Of the first and of the second group of each axis, for each segment.
     muscles: Vec<[[Muscle; 2]; 3]>
     kilograms: f32
+    /// Of the left foot and of the right one, in the frame of the foot.
+    soles: [Sole; 2]
+    /// What it tries to keep. Without it the muscles do nothing.
+    stance: Option<Stance>
+    step: Option<Step> = .None
+    /// What someone else does to its chest, in newtons, and for how many ticks more.
+    shove: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    shoved: u64 = 0
+    skill: Skill = Skill {}
     /// Where each segment was before the last step, and where it is.
     before: Vec<Pose>
     now: Vec<Pose>
-    /// Of all that follows each joint, as the model rests.
-    priv inertia: Vec<f32>
     priv joint_at: Vec<Vec3>
     /// How each joint of the model is turned at rest.
     priv rest: Vec<Turn>
@@ -28,7 +38,7 @@ struct Judoka {
 
 priv fn b3(v: Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
 priv fn b3_turn(q: Turn) -> bbox3d.Quat { bbox3d.Quat.new(q.x, q.y, q.z, q.w) }
-priv fn ours(v: bbox3d.Vec3) -> Vec3 { vec3(v.x, v.y, v.z) }
+fn ours(v: bbox3d.Vec3) -> Vec3 { vec3(v.x, v.y, v.z) }
 
 /// The segment's own frame is that of the model at rest, from its joint.
 priv struct Solid { capsules: Vec<bbox3d.Capsule>, sole: Option<(Vec3, Vec3)> }
@@ -134,29 +144,17 @@ fn Judoka.new(mut w: bbox3d.World, f: Figure) -> Judoka fails { bbox3d.WorldErro
     // These bend into each other in any person.
     for (a, b) in [(PELVIS, CHEST), (ABDOMEN, 7u64), (ABDOMEN, 13u64)] { let _ = w.create_filter_joint(.{ base: .{ body_a: bodies[a], body_b: bodies[b] } })? }
 
+    let soles: [Sole; 2] = [Sole { middle: vec3(0.0, 0.0, 0.0), half: vec3(0.0, 0.0, 0.0) }; 2]
+    for (k, foot) in [(0u64, LEFT_FOOT), (1u64, RIGHT_FOOT)] {
+        if solids[foot].sole is .Some(box) { soles[k] = Sole { middle: box.1.sub(vec3(0.0, box.0.y, 0.0)), half: box.0 } }
+    }
     let j = Judoka {
+        soles, stance: .None,
         muscles: Vec.filled(segments.len(), [[Muscle {}; 2]; 3]), segments: move segments, bodies: move bodies, joints: move joints, kilograms: f.kilograms,
-        before: poses.clone(), now: move poses, inertia: [], joint_at: move joint_at, rest: [r.turn for r in rest],
+        before: poses.clone(), now: move poses, joint_at: move joint_at, rest: [r.turn for r in rest],
     }
-    j.inertia = j.hanging(w)?
+    j.stance = .Some(j.stance(w)?)
     j
-}
-
-/// Roughly, what turns with each joint: the segment and all that hangs from it.
-priv fn Judoka.hanging(j: Judoka, w: bbox3d.World) -> Vec<f32> fails { bbox3d.WorldError } {
-    let out = Vec.filled(j.segments.len(), 0.0f32)
-    for i in 0..j.segments.len() {
-        let mass = w.body_mass_data(j.bodies[i])?
-        let own = std.num.min(mass.inertia.cx.x, std.num.min(mass.inertia.cy.y, mass.inertia.cz.z))
-        let center = j.joint_at[i].add(ours(mass.center))
-        let up = Option.Some(i)
-        while up is .Some(k) {
-            let r = center.sub(j.joint_at[k]).length()
-            out[k] += own + mass.mass * r * r
-            up = j.segments[k].parent
-        }
-    }
-    out
 }
 
 /// How a segment is turned in its parent now.
@@ -167,7 +165,7 @@ fn Judoka.bend(j: Judoka, w: bbox3d.World, i: u64, parent: u64) -> (Turn, Turn) 
 }
 
 /// The muscles pull, each segment against its parent, for the `dt` seconds that come. Nothing else is pushed.
-fn Judoka.pull(mut j: Judoka, mut w: bbox3d.World, dt: f32) fails { bbox3d.WorldError } {
+fn Judoka.pull(mut j: Judoka, mut w: bbox3d.World, sense: Sense, dt: f32) fails { bbox3d.WorldError } {
     for i in 0..j.segments.len() {
         let s = j.segments[i].clone()
         let .Some(parent) = s.parent else { continue }
@@ -191,7 +189,7 @@ fn Judoka.pull(mut j: Judoka, mut w: bbox3d.World, dt: f32) fails { bbox3d.World
                 drag += way * most * (by_speed(way * rate / s.fastest) - 1.0)
             }
             // What speed takes away can stop the joint within the step, but not throw it back.
-            let stops = j.inertia[i] * rate.abs() / dt
+            let stops = sense.light[i][k] * rate.abs() / dt
             if drag.abs() > 0.0 { drag *= stops / (stops + drag.abs()) }
             torque = torque.add(axis.along.scale(still + drag))
         }
@@ -214,12 +212,36 @@ fn Judoka.look(mut j: Judoka, w: bbox3d.World) fails { bbox3d.WorldError } {
     }
 }
 
+/// Pushes its chest for a fifth of a second.
+fn Judoka.push(mut j: Judoka, force: Vec3) {
+    j.shove = force
+    j.shoved = 12 * MUSCLE_STEPS
+}
+
+/// Its muscles stop.
+fn Judoka.let_go(mut j: Judoka) {
+    j.stance = .None
+    j.step = .None
+    for i in 0..j.muscles.len() { for a in 0u64..3 { for g in 0u64..2 { j.muscles[i][a][g].asked = 0.0 } } }
+}
+
+/// What people do between two looks at the muscles.
+fn step_once(mut w: bbox3d.World, mut people: Vec<Judoka>) fails { bbox3d.WorldError } {
+    for i in 0..people.len() {
+        let s = people[i].sense(w)?
+        people[i].balance(w, s, TICK)?
+        people[i].pull(mut w, s, TICK)?
+        if people[i].shoved > 0 {
+            w.apply_force_to_center(people[i].bodies[CHEST], b3(people[i].shove), true)?
+            people[i].shoved -= 1
+        }
+    }
+    w.step(TICK, 4)?
+}
+
 /// A sixtieth of a second of a world with these people in it.
 fn step_with(mut w: bbox3d.World, mut people: Vec<Judoka>) fails { bbox3d.WorldError } {
-    for _ in 0..MUSCLE_STEPS {
-        for i in 0..people.len() { people[i].pull(mut w, TICK)? }
-        w.step(TICK, 4)?
-    }
+    for _ in 0..MUSCLE_STEPS { step_once(mut w, mut people)? }
     for i in 0..people.len() { people[i].look(w)? }
 }
 

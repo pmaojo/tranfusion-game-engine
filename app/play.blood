@@ -77,7 +77,8 @@ fn play(scene: Scene) needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clo
     let renderer = Renderer.new(Target { width: config.width, height: config.height, format }, device, scene)
     let simulation = Simulation.new(scene.things.clone(), scene.hero)?
     let figures = scene.figures.clone()
-    if scene.falls { simulation.release(figures)? }
+    simulation.release(figures)?
+    if scene.falls { simulation.let_go() }
     let camera = scene.camera
     let input = Input {}
     let is_paused = false
@@ -99,8 +100,10 @@ fn play(scene: Scene) needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clo
                         .Char(82) => {
                             simulation = Simulation.new(scene.things.clone(), scene.hero)?
                             figures = scene.figures.clone()
+                            simulation.release(figures)?
                         }
-                        .Char(70) => simulation.release(figures)?,
+                        .Char(70) => simulation.let_go(),
+                        .Char(69) => simulation.shove(),
                         .Char(72) => camera = scene.camera,
                         // One step at a time.
                         .Char(78) => if is_paused { simulation.step(input.wish(camera))? },
@@ -144,7 +147,8 @@ fn shot(scene: Scene, steps: u64) -> Vec<u8> needs { Draw, std.sys.Env } fails {
     let texture = device.create_texture(size: .{ width: t.width, height: t.height }, format: t.format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
     let simulation = Simulation.new(scene.things.clone(), scene.hero)?
     let figures = scene.figures.clone()
-    if scene.falls { simulation.release(figures)? }
+    simulation.release(figures)?
+    if scene.falls { simulation.let_go() }
     for _ in 0..steps { simulation.step(Wish {})? }
     simulation.show(mut figures)
     draw(Renderer.new(t, device, scene), device.create_view(texture), device, scene.camera, simulation, figures)
