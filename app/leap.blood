@@ -31,6 +31,19 @@ fn Judoka.jump(mut j: Judoka, rise: f32, goes: Vec3, sinks: f32, height: f32, fl
     j.leap = .Some(Leap { sinks: std.num.max(sinks, 0.12f32), rise, goes, floor, from: height, low: height - deep })
 }
 
+/// How much the whole body turns about its center, in kg·m²/s.
+fn Judoka.whirl(j: Judoka, w: bbox3d.World, s: Sense) -> Vec3 fails { bbox3d.WorldError } {
+    let out = vec3(0.0, 0.0, 0.0)
+    for i in 0..j.bodies.len() {
+        let b = j.bodies[i]
+        let (c, local) = (w.body_world_center(b)?, w.body_local_inertia(b)?)
+        let spin = s.turn[i].inverse().apply(s.spin[i])
+        let own = ours(local.cx).scale(spin.x).add(ours(local.cy).scale(spin.y)).add(ours(local.cz).scale(spin.z))
+        out = out.add(s.turn[i].apply(own)).add(vec3(c.x, c.y, c.z).sub(s.center[PELVIS]).cross(ours(w.body_linear_velocity(b)?).sub(s.velocity).scale(w.body_mass(b)?)))
+    }
+    out
+}
+
 /// The speed upwards with which it has to leave the mat.
 fn Leap.leaves(p: Leap) -> f32 { (2.0 * GRAVITY * p.rise).sqrt() }
 
@@ -81,15 +94,17 @@ fn Judoka.lands_with(j: Judoka, s: Sense, foot: u64, velocity: Vec3, tall: f32, 
     let forward = j.dachi.forward(j.facing, j.leads_left)
     let is_front = (foot == LEFT_FOOT) == j.leads_left
     let on_front = if j.leads_left { left } else { 1.0 - left }
-    // It keeps the feet under where the center is going.
+    // They go ahead of the center, to where they can stop it.
     let from_center = forward.scale(if is_front { 1.0 - on_front } else { -on_front })
-    let goal = s.center[PELVIS].add(from_center).sub(vec3(0.0, tall, 0.0))
+    let goal = s.center[PELVIS].add(from_center).add(flat(s.velocity).scale(LEADS * fall_time(tall))).sub(vec3(0.0, tall, 0.0))
     let track = AIRBORNE
     let moves = goal.sub(j.sole(s, foot)).scale(track * track).add(s.velocity.sub(velocity).scale(2.0 * track)).sub(vec3(0.0, GRAVITY, 0.0))
     let turn = Turn.about(UP, j.dachi.toes(j.facing, j.leads_left, foot))
     (moves, turn.mul(s.turn[foot].inverse()).vector().scale(track * track).sub(s.spin[foot].scale(2.0 * track)))
 }
-priv const AIRBORNE: f32 = 22.0
+/// The part of what would stop the body that the feet go ahead of it.
+priv const LEADS: f32 = 1.0
+priv const AIRBORNE: f32 = 20.0
 
 /// What came of a jump.
 @derive(Copy) struct Jumped {
@@ -129,7 +144,7 @@ fn try_jump(figure: Figure, waza: Waza, times: u64, skill: Skill, nudge: u64, te
             if tells && i % 3 == 0 {
                 let phase = if j.leap is .Some(p) { match p.phase { .Sinks => "sinks", .Pushes => "pushes", .Flies => "flies", .Lands => "lands" } } else { "-" }
                 let what = if j.step is .Some(x) { if x.foot == LEFT_FOOT { "L" } else { "R" } } else { "-" }
-                say("$i $phase: center ${seen(s.center[PELVIS].sub(from), yaw)} high ${(s.center[PELVIS].y * 100.0).round()} speed ${(s.velocity.y * 100.0).round()} | L ${seen(l.sub(from), yaw)} up ${(l.y * 100.0).round()} | R ${seen(r.sub(from), yaw)} up ${(r.y * 100.0).round()} | step $what tilt ${(s.turn[PELVIS].apply(UP).y.acos() * 180.0 / PI).round()}")?
+                say("$i $phase: center ${seen(s.center[PELVIS].sub(from), yaw)} high ${(s.center[PELVIS].y * 100.0).round()} speed ${(s.velocity.y * 100.0).round()} | L ${seen(l.sub(from), yaw)} up ${(l.y * 100.0).round()} | R ${seen(r.sub(from), yaw)} up ${(r.y * 100.0).round()} | step $what whirl ${j.whirl(world, s)?.dot(towards(yaw + 0.5 * PI)).round()} tilt ${(s.turn[PELVIS].apply(UP).y.acos() * 180.0 / PI).round()}")?
             }
             if j.now[HEAD].at.y < 0.6 * head { return Jumped { stands: false, ..out } }
         }

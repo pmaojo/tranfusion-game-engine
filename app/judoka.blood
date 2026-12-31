@@ -44,6 +44,8 @@ struct Judoka {
     is_kamae: bool = true
     changing: Option<Change> = .None
     pivots: [Option<Pivot>; 2] = [.None, .None]
+    /// How much more than when standing it minds what the mat gives.
+    strict: f32 = 1.0
     /// The jump that it is in.
     leap: Option<Leap> = .None
     /// Where it brings its weight before it lifts a foot.

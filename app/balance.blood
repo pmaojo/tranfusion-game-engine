@@ -79,6 +79,13 @@ fn Skill.from_numbers(x: [f32; 17]) -> Skill {
     Skill { back: v[0], ahead: v[1], height: v[2], pelvis: v[3], trunk: v[4], arms: v[5], legs: v[6], calm: v[7], tone: v[8], sole: v[9], margin: v[10], swing: v[11], clears: v[12], crouches: v[13], beyond: v[14], load: v[15], hurries: v[16] }
 }
 
+/// How fast it stops turning before it leaves the mat, each second, and how much more what the mat gives matters then.
+priv const STOPS_WHIRL: f32 = 15.0
+priv const STRICT: f32 = 10.0
+
+/// Seconds after a jump that it waits for the second foot to come down.
+priv const BOTH: f32 = 0.12
+
 /// How fast a foot that slides is stopped, each second.
 priv const FIRM: f32 = 20.0
 /// What the figure of the legs matters against the rest: they go where the feet and the pelvis need.
@@ -286,7 +293,7 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     let near = if between > 0.5 { LEFT_FOOT } else { RIGHT_FOOT }
     let middle = j.sole(s, near)
     let short = flat(off_line.add(middle).sub(j.under(s, near, off_line.add(middle), k.sole))).length()
-    if leap is .None || (leap is .Some(p) && p.phase == .Lands) { j.mind_feet(w, s, falling, truly, height, short, floor, dt)? }
+    if leap is .None || (leap is .Some(p) && p.phase == .Lands && p.time > BOTH) { j.mind_feet(w, s, falling, truly, height, short, floor, dt)? }
     // A foot in the air carries nothing.
     if j.step is .Some(step) { on_left = if step.foot == LEFT_FOOT { 0.0 } else { 1.0 } }
     off_line = press.sub(flat(r).add(across.scale(on_left)))
@@ -302,7 +309,7 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     }
     let rises = std.num.clamp(GRAVITY + lift * lift * (std.num.min(stance.height, limit) - height) - 2.0 * lift * s.velocity.y, 0.3f32 * GRAVITY, 1.8f32 * GRAVITY) 
     if leap is .Some(p) && !is_flying {
-        let lifts = p.lifts(height, s.velocity.y, std.num.min(stance.height, limit), limit)
+        let lifts = p.lifts(height, s.velocity.y, std.num.min(stance.height, limit), limit - 0.03)
         rises = GRAVITY + lifts
         if p.phase == .Pushes {
             press = p.presses(s, height, lifts)
@@ -312,6 +319,14 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     }
     let up = rises * j.kilograms
 
+    // Whoever leaves the mat turning goes on turning in the air: it presses beside the center to leave without it.
+    let beside = vec3(0.0, 0.0, 0.0)
+    j.strict = 1.0
+    if leap is .Some(p) && p.phase == .Pushes {
+        beside = UP.cross(j.whirl(w, s)?).scale(-STOPS_WHIRL / up)
+        j.strict = STRICT
+    }
+
     // What the ground gives through each foot. Both push along the line from where they press to the center.
     let still = vec3(0.0, 0.0, 0.0)
     let feet: Vec<Footing> = []
@@ -319,7 +334,7 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
         if j.step is .Some(step) && step.foot == foot { continue }
         if is_flying {
             let (moves, turns) = j.lands_with(s, foot, ours(w.body_linear_velocity(j.bodies[foot])?), stance.height + 0.03, j.left_share(stance))
-            feet.push(Footing { foot, sole: j.sole(s, foot), force: still, at: center, share: 0.0, moves, turns, is_up: true, matters: 6.0, half: still, turn: s.turn[foot] })
+            feet.push(Footing { foot, sole: j.sole(s, foot), force: still, at: center, share: 0.0, moves, turns, is_up: true, matters: 0.5, half: still, turn: s.turn[foot] })
             continue
         }
         let at = j.under(s, foot, center.add(off_line), k.sole)
@@ -335,7 +350,7 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
             brakes = .Some(-BALL_BRAKES * up * share * std.num.clamp(4.0 * (s.spin[foot].y + p.rate()), -1.0f32, 1.0f32))
             j.pivots[side] = if p.time > p.takes + 0.1 { .None } else { .Some(Pivot { time: p.time + dt, ..p }) }
         }
-        feet.push(Footing { foot, sole, force: vec3(pull.x, up * share, pull.z), at, share, moves, turns, half: j.soles[side].half.scale(k.sole), turn: s.turn[foot], brakes })
+        feet.push(Footing { foot, sole, force: vec3(pull.x, up * share, pull.z), at: if j.strict > 1.0 { j.under(s, foot, at.add(beside), k.sole) } else { at }, share, moves, turns, half: j.soles[side].half.scale(k.sole), turn: s.turn[foot], brakes })
     }
 
     if j.step is .Some(step) {
