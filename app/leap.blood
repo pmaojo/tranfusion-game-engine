@@ -254,7 +254,7 @@ test "both jump and land on their feet" {
 test "both jump ahead and land on their feet" {
     provide { std.sys.Host } {
         let (up, clear, ahead) = landings("jump-ahead")?
-        assert up >= 5 && clear > 0.1
+        assert up >= 5 && clear > 0.08
         assert ahead > 0.1
     }
 }

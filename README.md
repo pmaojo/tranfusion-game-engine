@@ -12,11 +12,12 @@ sigue siendo la jugable hasta que esta la iguale.
 - [x] **2. Dos luchadores:** carga de GLB, esqueletos y posturas de Kenji y Ren sobre el tatami.
 - [ ] **3. Cuerpos simulados,** sin fuerzas invisibles ni posturas impuestas:
   - [x] **Cuerpo:** masas, límites articulares y músculos opuestos que tardan en activarse y se cansan.
-  - [x] **En pie:** aguanta en guardia solo con los pies, resiste empujones y da un paso si hace falta.
+  - [x] **En pie:** aguanta en guardia solo con los pies, resiste empujones, da los pasos que hagan falta y vuelve solo a la guardia.
   - [ ] **Posturas, desplazamientos y giros:** la base de todo lo demás.
     - [x] Tsugi-ashi hacia delante y hacia atrás, y ayumi-ashi, seguidos y sin caerse.
     - [x] Irimi, y medias vueltas en tenkai y en tenkan.
-    - [ ] Irimi-tenkan y kaiten: salen, pero Kenji aún se cae a veces.
+    - [ ] Irimi-tenkan y kaiten: salen de uno en uno, pero seguidos aún se caen a veces.
+    - [ ] Saltos: hacia arriba caen de pie, y hacia delante se quedan cortos.
     - [x] 16 posturas, entre ellas zenkutsu, kokutsu, kiba, neko-ashi, sanchin y fudo.
     - [ ] Kosa, tsuru-ashi y kake.
   - [ ] **Tsuki:** escrito como intención, con la fuerza desde el suelo.
