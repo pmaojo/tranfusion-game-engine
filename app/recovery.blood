@@ -5,8 +5,8 @@ namespace tranfusion_app
 priv const LONGEST: f32 = 0.95
 priv const NEAREST: f32 = 0.22
 /// Feet that are further than this from the guard come back to it, after these seconds.
-priv const ASTRAY: f32 = 0.12
-priv const WAITS: f32 = 0.2
+priv const ASTRAY: f32 = 0.10
+priv const WAITS: f32 = 0.1
 
 /// Where a foot has to land to stop the body, if it lands in `rest` seconds while the other one holds, and how bad that is.
 priv fn Judoka.catch_at(j: Judoka, s: Sense, foot: u64, truly: Vec3, height: f32, rest: f32) -> (Vec3, Vec3, f32) {

@@ -38,7 +38,7 @@ fn name_of(dachi: Option<Dachi>) -> str {
 test "a stance is written with its name" { provide { std.sys.Host } { for name in STANCES { assert into_stance(name)?.write().contains("stance $name\n") } } }
 
 /// How to go from any stance to another, or to the guard, a foot after the other.
-fn into_stance(name: str) -> Waza fails { BadFile } { read_waza(name, "0.00-0.90  stance $name\n0.05-0.45  front foot to guard\n0.50-0.90  rear foot to guard\n")? }
+fn into_stance(name: str) -> Waza fails { BadFile } { read_waza(name, "0.00-0.75  stance $name\n0.05-0.35  front foot to guard\n0.45-0.75  rear foot to guard\n")? }
 
 /// Where an angle about the vertical looks.
 fn towards(yaw: f32) -> Vec3 { vec3(yaw.sin(), 0.0, yaw.cos()) }

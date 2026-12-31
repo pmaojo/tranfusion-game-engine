@@ -20,33 +20,33 @@ struct Stance {
     gait: Gait = Gait {}
     bounce: Bounce = Bounce {}
     /// How hard the center of mass is brought back, and how much of its speed is seen coming.
-    back: f32 = 0.852151
-    ahead: f32 = 1.320434
+    back: f32 = 1.007061
+    ahead: f32 = 1.248197
     /// Cycles per second of the height, the pelvis, the trunk, the arms and the legs around where they should be.
-    height: f32 = 0.516677
-    pelvis: f32 = 2.158834
-    trunk: f32 = 2.108987
-    arms: f32 = 4.127887
-    legs: f32 = 0.408918
+    height: f32 = 0.593987
+    pelvis: f32 = 2.164664
+    trunk: f32 = 1.616181
+    arms: f32 = 2.952937
+    legs: f32 = 0.548050
     /// How much of the swing of the pelvis and of the joints is damped. 1 does not swing.
-    calm: f32 = 1.699035
+    calm: f32 = 1.788924
     /// Effort of every muscle that has nothing to do. It makes joints firm.
-    tone: f32 = 0.002184
+    tone: f32 = 0.000562
     /// The part of each sole that it dares to press with.
-    sole: f32 = 1.000000
+    sole: f32 = 0.987280
     /// It takes a step when it falls this far beyond where it dares to press, in meters.
-    margin: f32 = 0.049961
+    margin: f32 = 0.037840
     /// Seconds that a step to stop a fall lasts, and how high the foot goes.
-    swing: f32 = 0.274606
-    clears: f32 = 0.035404
+    swing: f32 = 0.250850
+    clears: f32 = 0.023575
     /// It lands farther than the body falls, by this.
-    beyond: f32 = 1.333311
+    beyond: f32 = 1.600000
     /// How much it minds that the foot that goes carries weight, when it chooses one, in meters.
-    load: f32 = 0.295141
+    load: f32 = 0.480691
     /// Cycles per second of the height while a foot goes to stop a fall.
-    crouches: f32 = 1.411767
+    crouches: f32 = 1.324955
     /// What that foot matters against the figure.
-    hurries: f32 = 2.329019
+    hurries: f32 = 0.500000
 }
 
 fn Skill.from_list(x: Vec<f32>) -> Skill {
