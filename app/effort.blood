@@ -48,7 +48,7 @@ priv fn Judoka.has(j: Judoka, segment: u64, part: u64) -> bool {
 }
 
 /// The torque on each freedom. The first six are the body as a whole, which nothing but the ground can move.
-fn Judoka.efforts(j: Judoka, s: Sense, ways: Vec<Freedom>, feet: Vec<Footing>) -> Vec<f32> {
+fn Judoka.efforts(j: Judoka, s: Sense, ways: Vec<Freedom>, feet: Vec<Footing>, pulls: Vec<Pull>) -> Vec<f32> {
     let n = ways.len()
     let after: Vec<bool> = Vec.filled(n * j.segments.len(), false)
     for a in 0..n { for i in 0..j.segments.len() { after[a * j.segments.len() + i] = j.has(ways[a].segment, i) } }
@@ -89,6 +89,14 @@ fn Judoka.efforts(j: Judoka, s: Sense, ways: Vec<Freedom>, feet: Vec<Footing>) -
             ask(mut left, mut right, row, moves, FEET * j.kilograms)
             for a in 0..n { row[a] = if after[a * count + f.foot] && ways[a].turns { ways[a].axis.dot(axis) } else { 0.0 } }
             ask(mut left, mut right, row, turns, FEET * FOOT_TURN * j.kilograms)
+        }
+    }
+    for p in pulls {
+        for (axis, wanted) in [(vec3(1.0, 0.0, 0.0), p.wants.x), (vec3(0.0, 1.0, 0.0), p.wants.y), (vec3(0.0, 0.0, 1.0), p.wants.z)] {
+            for a in 0..n {
+                row[a] = if !after[a * count + p.segment] || (p.turns && !ways[a].turns) { 0.0 } else if p.turns { ways[a].axis.dot(axis) } else { ways[a].moves(p.at).dot(axis) }
+            }
+            ask(mut left, mut right, row, wanted, p.matters)
         }
     }
     for a in 0u64..6 {

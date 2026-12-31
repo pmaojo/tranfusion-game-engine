@@ -142,4 +142,4 @@ fn learn(seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std
     measure(best)?
 }
 
-priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }

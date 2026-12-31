@@ -217,7 +217,7 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
 
     // Where the body would come to rest if it went on like this, and where it should.
     let falling = flat(com).add(flat(s.velocity).scale(k.ahead * (height / GRAVITY).sqrt()))
-    let home = flat(r.add(l.sub(r).scale(stance.left)))
+    let home = flat(r.add(l.sub(r).scale(j.left_share(stance))))
     // The ground has to be pressed beyond it, to push it back.
     let press = falling.add(falling.sub(home).scale(k.back))
     let across = flat(l.sub(r))
@@ -302,7 +302,13 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
             ways.push(Freedom { segment: i, axis: frame.apply(axis.along), at: s.joint[i], turns: true, wanted: returns.dot(axis.along), matters: if is_leg { LEGS } else { 1.0 } })
         }
     }
-    let efforts = j.efforts(s, ways, feet)
+    let pulls: Vec<Pull> = []
+    if j.doing.clone() is .Some(d) {
+        pulls = j.intend(w, s, d, stance, mut ways, mut feet)?
+        d.time += dt
+        j.doing = if d.is_over() { .None } else { .Some(d) }
+    }
+    let efforts = j.efforts(s, ways, feet, pulls)
 
     // And last, how much each muscle has to pull for that.
     let next = 6u64

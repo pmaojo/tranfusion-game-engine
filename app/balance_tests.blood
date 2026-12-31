@@ -35,3 +35,24 @@ test "nobody stands against a push that no person takes, nor without muscles" {
         assert s.people[0].now[HEAD].at.y < 0.8
     }
 }
+
+/// How far up the face looks, in degrees.
+priv fn face(t: Turn) -> f32 { t.apply(vec3(0.0, 0.0, 1.0)).y.asin() * 180.0 / PI }
+
+test "the head and the chest are held as in the guard, and stay so" {
+    provide { std.sys.Host } {
+        for f in fighters(FIGHTERS)? {
+            let s = Simulation.new(tatami(), .None)?
+            s.release([f.clone()])?
+            for _ in 0..180 { s.step(.{})? }
+            let (figures, rest, guard) = ([f.clone()], f.model.at_rest(), f.joints())
+            s.show(mut figures)
+            let now = figures[0].joints()
+            for (name, least) in [("Head", 5.0f32), ("spine_03", 8.0f32)] {
+                let i = f.model.joint(name) ?? 0
+                let was = face(guard[i].turn.mul(rest[i].turn.inverse()))
+                assert (face(now[i].turn.mul(rest[i].turn.inverse())) - was).abs() < least
+            }
+        }
+    }
+}

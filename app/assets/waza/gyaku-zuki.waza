@@ -1,0 +1,10 @@
+# The punch of the back hand. Seconds from the beginning, what moves, and where to.
+# Degrees are from the guard, towards the punch. Meters are from where the body stood. Weight is the percentage on the front foot.
+0.00-0.14  hips -10
+0.00-0.18  shoulders -20
+0.12-0.32  hips 50
+0.16-0.36  shoulders 65
+0.18-0.40  rear fist chudan 0.80 arrives 3.0
+0.18-0.40  front fist hikite
+0.10-0.35  weight 60
+0.44-0.80  guard

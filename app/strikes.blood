@@ -1,0 +1,118 @@
+/// Measures a punch as `tools/mocap/kyokushin.py` of Budopath measured those of real karateka, so that they can be compared.
+namespace tranfusion_app
+
+/// The numbers of a punch, in the order of `STRIKE_NAMES`, and what the body did besides.
+@derive(Copy) struct Strike {
+    numbers: [f32; 9]
+    stands: bool
+    /// Meters that the front foot slid, how far from its height the fist ended, and how far it was beyond the body.
+    slid: f32
+    off: f32
+    reach: f32
+    /// N·m for each kilogram that the mat gave about the vertical, at most: where the turn comes from.
+    twist: f32
+}
+
+const STRIKE_COUNT: u64 = 9
+const STRIKE_NAMES: [str; 9] = ["fist, m/s", "extends in, s", "peak at", "hips before, s", "shoulders before, s", "hips, deg/s", "shoulders, deg/s", "hips turn, deg", "hips advance, cm"]
+/// Of 6 black belts who punched the air 39 times, and how much they differ: `schema/karate/gyaku_zuki.json` of Budopath, from Szczesna 2021, CC0.
+const REAL_MEAN: [f32; 9] = [7.356, 0.219, 0.753, 0.124, 0.075, 553.6, 784.9, 68.1, 7.19]
+const REAL_SPREAD: [f32; 9] = [1.022, 0.072, 0.048, 0.039, 0.019, 69.0, 133.6, 29.2, 5.70]
+
+priv const RATE: f32 = 240.0
+
+@derive(Copy) priv struct Instant { fist: Vec3, shoulder: Vec3, pelvis: Vec3, hips: f32, shoulders: f32, momentum: f32 }
+
+/// Towards where a direction looks from above, in radians, near `last`.
+priv fn yaw_near(v: Vec3, last: f32) -> f32 {
+    let a = v.x.atan2(v.z)
+    while a - last > PI { a -= 2.0 * PI }
+    while a - last < -PI { a += 2.0 * PI }
+    a
+}
+
+/// A figure alone on a mat that does a waza after half a second.
+fn try_waza(figure: Figure, waza: Waza) -> Strike fails { bbox3d.WorldError } {
+    let world = bbox3d.World.new(bbox3d.WorldDef { gravity: .{ y: -9.81 } })?
+    let mat = world.create_body(bbox3d.BodyDef { position: bbox3d.Pos.new(0.0, -0.5, 0.0) })?
+    let _ = world.create_hull(mat, .{}, bbox3d.Hull.from_box(20.0, 0.5, 20.0))?
+    let people: Vec<Judoka> = [Judoka.new(mut world, figure)?]
+    let leads_left = people[0].leads_left
+    let (arm, front) = if leads_left { (10u64, LEFT_FOOT) } else { (4u64, RIGHT_FOOT) }
+    let side = if leads_left { 1.0f32 } else { -1.0f32 }
+    let head = people[0].now[HEAD].at.y
+    for _ in 0..120 { step_once(mut world, mut people)? }
+    let foot = people[0].sole(people[0].sense(world)?, front)
+    people[0].start(world, waza)?
+
+    let seen: Vec<Instant> = []
+    let slid: f32 = 0.0
+    for _ in 0..600 {
+        step_once(mut world, mut people)?
+        let s = people[0].sense(world)?
+        let c = world.body_world_center(people[0].bodies[arm + 2])?
+        let across = s.joint[4].sub(s.joint[10])
+        let last = if seen.len() > 0 { seen[seen.len() - 1] } else { Instant { fist: across, shoulder: across, pelvis: across, hips: 0.0, shoulders: 0.0, momentum: 0.0 } }
+        let momentum: f32 = 0.0
+        for i in 0..s.turn.len() {
+            let (b, v, m) = (world.body_world_center(people[0].bodies[i])?, ours(world.body_linear_velocity(people[0].bodies[i])?), world.body_mass(people[0].bodies[i])?)
+            momentum += vec3(b.x, b.y, b.z).sub(s.center[PELVIS]).cross(v.sub(s.velocity)).y * m
+        }
+        seen.push(Instant {
+            fist: vec3(c.x, c.y, c.z), shoulder: s.joint[arm], pelvis: s.joint[PELVIS], hips: yaw_near(s.turn[PELVIS].apply(vec3(0.0, 0.0, 1.0)), last.hips),
+            shoulders: yaw_near(across.cross(UP), last.shoulders), momentum,
+        })
+        if seen.len() < 160 { slid = std.num.max(slid, people[0].sole(s, front).sub(foot).length()) }
+    }
+
+    // When the fist goes fastest, when it is as far as it gets, and when it began.
+    let ahead = people[0].ahead
+    let speed: Vec<f32> = [0.0]
+    for i in 1..seen.len() - 1 { speed.push(seen[i + 1].fist.sub(seen[i - 1].fist).dot(ahead) * RATE * 0.5) }
+    let peak: u64 = 1
+    for i in 1..speed.len() { if speed[i] > speed[peak] { peak = i } }
+    let end = peak
+    for i in peak..std.num.min(peak + 48, seen.len()) {
+        if seen[i].fist.sub(seen[i].shoulder).length() > seen[end].fist.sub(seen[end].shoulder).length() { end = i }
+    }
+    let begin = peak
+    while begin > 0 && speed[begin] > 0.08 * speed[peak] { begin -= 1 }
+    let first = if peak > 96 { peak - 96 } else { 1 }
+    let (hips, shoulders) = (first, first)
+    let (hip_rate, shoulder_rate, twist, least): (f32, f32, f32, f32) = (0.0, 0.0, 0.0, 1000.0)
+    for i in first..std.num.min(end + 10, seen.len() - 2) {
+        let (h, c) = (side * (seen[i + 1].hips - seen[i - 1].hips) * RATE * 0.5, side * (seen[i + 1].shoulders - seen[i - 1].shoulders) * RATE * 0.5)
+        if h > hip_rate { hip_rate = h; hips = i }
+        if c > shoulder_rate { shoulder_rate = c; shoulders = i }
+        if i <= end { least = std.num.min(least, side * seen[i].hips) }
+        if i > 4 { twist = std.num.max(twist, side * (seen[i + 2].momentum - seen[i - 2].momentum) * RATE * 0.25 / people[0].kilograms) }
+    }
+    let degrees = 180.0 / PI
+    let extends = std.num.max(end - begin, 1).to_f32()
+    Strike {
+        numbers: [
+            speed[peak], extends / RATE, (peak - begin).to_f32() / extends, (peak.to_f32() - hips.to_f32()) / RATE, (peak.to_f32() - shoulders.to_f32()) / RATE,
+            hip_rate * degrees, shoulder_rate * degrees, (side * seen[end].hips - least) * degrees, seen[end].pelvis.sub(seen[begin].pelvis).dot(ahead) * 100.0,
+        ],
+        stands: people[0].now[HEAD].at.y > head * 0.9 && people[0].step is .None, slid, off: (seen[end].fist.y - people[0].heights[1]).abs(),
+        reach: seen[end].fist.sub(seen[end].pelvis).dot(ahead), twist,
+    }
+}
+
+/// Says how a punch is next to the real ones.
+fn compare(name: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    let waza = waza_named(name)?
+    for f in fighters(FIGHTERS)? {
+        let s = try_waza(f, waza)?
+        say("${f.kilograms} kg: stands ${s.stands}, front foot slid ${s.slid} m, fist ${s.off} m off its height and ${s.reach} m ahead of the hips, the mat gives ${s.twist} N·m/kg")?
+        for i in 0..STRIKE_COUNT { say("  ${STRIKE_NAMES[i]}: ${s.numbers[i]} (${REAL_MEAN[i]} ± ${REAL_SPREAD[i]})")? }
+    }
+}
+
+const WAZA: str = "app/assets/waza"
+fn waza_named(name: str) -> Waza needs { std.sys.Fs } fails { BadFile } {
+    let text = try { std.sys.Fs.read_text("$WAZA/$name.waza")? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => fail BadFile { what: "$WAZA/$name.waza, which cannot be read" }
+    }
+    read_waza(name, text)?
+}

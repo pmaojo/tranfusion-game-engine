@@ -5,7 +5,7 @@ namespace tranfusion_app
 const MUSCLE_STEPS: u64 = 4
 priv const TICK: f32 = 0.004166667
 /// How stiff a ball joint is past the end of its range, in cycles per second.
-priv const LIGAMENT_HERTZ: f32 = 100.0
+priv const LIGAMENT_HERTZ: f32 = 140.0
 /// And how stiff it is against coming apart. With the 60 of any joint, a fall opens some by 2 cm.
 priv const SOCKET_HERTZ: f32 = 240.0
 
@@ -24,6 +24,13 @@ struct Judoka {
     /// What it tries to keep. Without it the muscles do nothing.
     stance: Option<Stance>
     step: Option<Step> = .None
+    /// What it is doing on purpose.
+    doing: Option<Doing> = .None
+    /// Where the rival is, on the ground, and whether the left foot is the nearest to it.
+    ahead: Vec3
+    leads_left: bool = true
+    /// Of the face, of the pit of the stomach and of the belly, in guard.
+    heights: [f32; 3]
     /// What someone else does to its chest, in newtons, and for how many ticks more.
     shove: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     shoved: u64 = 0
@@ -97,7 +104,9 @@ fn Judoka.new(mut w: bbox3d.World, f: Figure) -> Judoka fails { bbox3d.WorldErro
     for s in segments {
         let .Some(bone) = f.model.joint(s.bone) else { fail .InvalidInput }
         joint_at.push(rest[bone].at)
-        let turn = stands[bone].turn.mul(rest[bone].turn.inverse())
+        // Where a segment is more than one bone, the one that is seen says how it is turned: the head and not the neck, the ribs and not the waist.
+        let .Some(seen) = f.model.joint(if s.bone == "neck_01" { "Head" } else if s.bone == "spine_02" { "spine_03" } else { s.bone }) else { fail .InvalidInput }
+        let turn = stands[seen].turn.mul(rest[seen].turn.inverse())
         poses.push(if s.parent is .Some(p) {
             let up = poses[p]
             Pose { at: up.at.add(up.turn.apply(rest[bone].at.sub(joint_at[p]))), turn: up.turn.mul(s.within(up.turn.inverse().mul(turn))) }
@@ -116,6 +125,8 @@ fn Judoka.new(mut w: bbox3d.World, f: Figure) -> Judoka fails { bbox3d.WorldErro
         }
     }
     for i in 0..poses.len() { poses[i].at.y -= lowest }
+
+    let heights: [f32; 3] = [poses[HEAD].at.y + 0.08, poses[CHEST].at.y + 0.06, poses[PELVIS].at.y]
 
     let bodies: Vec<bbox3d.BodyId> = []
     let joints: Vec<Option<bbox3d.JointId>> = []
@@ -152,7 +163,10 @@ fn Judoka.new(mut w: bbox3d.World, f: Figure) -> Judoka fails { bbox3d.WorldErro
         soles, stance: .None,
         muscles: Vec.filled(segments.len(), [[Muscle {}; 2]; 3]), segments: move segments, bodies: move bodies, joints: move joints, kilograms: f.kilograms,
         before: poses.clone(), now: move poses, joint_at: move joint_at, rest: [r.turn for r in rest],
+        ahead: f.place.turn.apply(vec3(0.0, 0.0, 1.0)), heights,
     }
+    let s = j.sense(w)?
+    j.leads_left = j.sole(s, LEFT_FOOT).sub(j.sole(s, RIGHT_FOOT)).dot(j.ahead) > 0.0
     j.stance = .Some(j.stance(w)?)
     j
 }
@@ -222,6 +236,7 @@ fn Judoka.push(mut j: Judoka, force: Vec3) {
 fn Judoka.let_go(mut j: Judoka) {
     j.stance = .None
     j.step = .None
+    j.doing = .None
     for i in 0..j.muscles.len() { for a in 0u64..3 { for g in 0u64..2 { j.muscles[i][a][g].asked = 0.0 } } }
 }
 

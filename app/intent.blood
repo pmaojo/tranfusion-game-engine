@@ -1,0 +1,193 @@
+/// What someone wants to do, in words: which part of the body, where to, and in how long. It says nothing of joints or muscles.
+/// `Judoka.intend` turns it into what the body has to try now.
+namespace tranfusion_app
+
+/// The hands and feet are named by the guard: the front one is the nearest to the rival.
+@derive(Copy, Eq) enum What { Hips, Shoulders, RearFist, FrontFist, Weight, Guard }
+
+@derive(Copy, Eq) enum Place { Jodan, Chudan, Gedan, Hikite }
+
+/// `much` is in degrees for the hips and the shoulders, a percentage for the weight, and in meters for a fist.
+@derive(Copy) struct Aim { part: What, from: f32, until: f32, much: f32 = 0.0, place: Place = .Chudan, arrives: f32 = 0.0 }
+
+struct Waza { name: str, aims: Vec<Aim> }
+
+/// A waza that is being done.
+struct Doing {
+    waza: Waza
+    time: f32 = 0.0
+    /// Where the body and its back foot were.
+    origin: Vec3
+    rear_foot: Turn
+}
+
+/// Something that a segment should do: go faster at a point, or turn faster.
+@derive(Copy) struct Pull { segment: u64, at: Vec3, wants: Vec3, turns: bool, matters: f32 }
+
+priv fn number(word: str, line: u64) -> f32 fails { BadFile } {
+    try { std.num.parse_f32(word)? } catch { _ => fail BadFile { what: "waza, line $line: $word is not a number" } }
+}
+
+/// Reads a waza. Each line is `from-until part ...`, and what follows a # is for people.
+fn read_waza(name: str, text: str) -> Waza fails { BadFile } {
+    let aims: Vec<Aim> = []
+    let line: u64 = 0
+    for raw in text.split("\n") {
+        line += 1
+        let words: Vec<str> = []
+        for w in raw.split(" ") {
+            if w.starts_with("#") { break }
+            if w.len() > 0 { words.push(w.clone()) }
+        }
+        if words.len() == 0 { continue }
+        let bad = "waza, line $line: "
+        let times: Vec<str> = []
+        for t in words[0].split("-") { times.push(t.clone()) }
+        if times.len() != 2 || words.len() < 2 { fail BadFile { what: "${bad}it should begin like 0.10-0.30 hips" } }
+        let aim = Aim { part: .Guard, from: number(times[0], line)?, until: number(times[1], line)? }
+        if aim.until <= aim.from { fail BadFile { what: "${bad}it ends before it begins" } }
+        let next: u64 = 2
+        if words[1] == "hips" { aim.part = .Hips } else if words[1] == "shoulders" { aim.part = .Shoulders } else if words[1] == "weight" { aim.part = .Weight } else if words[1] == "rear" || words[1] == "front" {
+            if words.len() < 4 || words[2] != "fist" { fail BadFile { what: "${bad}say where the fist goes, like rear fist chudan 0.80" } }
+            aim.part = if words[1] == "rear" { .RearFist } else { .FrontFist }
+            if words[3] == "jodan" { aim.place = .Jodan } else if words[3] == "chudan" { aim.place = .Chudan } else if words[3] == "gedan" { aim.place = .Gedan } else if words[3] == "hikite" { aim.place = .Hikite } else {
+                fail BadFile { what: "${bad}${words[3]} is not jodan, chudan, gedan or hikite" }
+            }
+            next = 4
+        } else if words[1] != "guard" { fail BadFile { what: "$bad${words[1]} is not hips, shoulders, weight, rear fist, front fist or guard" } }
+        if aim.part != .Guard && !(next == 4 && aim.place == .Hikite) {
+            if next >= words.len() { fail BadFile { what: "${bad}it needs how much" } }
+            aim.much = number(words[next], line)?
+            next += 1
+        }
+        if next + 1 < words.len() && words[next] == "arrives" {
+            aim.arrives = number(words[next + 1], line)?
+            next += 2
+        }
+        if next < words.len() { fail BadFile { what: "$bad${words[next]} is left over" } }
+        aims.push(aim)
+    }
+    if aims.len() == 0 { fail BadFile { what: "waza: $name says nothing" } }
+    Waza { name: name.clone(), aims: move aims }
+}
+
+/// The last thing that was asked of a part. Coming back to the guard ends everything.
+fn Doing.now(d: Doing, part: What) -> Option<Aim> {
+    let out: Option<Aim> = .None
+    for a in d.waza.aims {
+        if a.from > d.time { continue }
+        if a.part == .Guard { return .None }
+        if a.part == part { out = .Some(a) }
+    }
+    out
+}
+
+fn Doing.is_over(d: Doing) -> bool {
+    let end: f32 = 0.0
+    for a in d.waza.aims { end = std.num.max(end, a.until) }
+    d.time > end
+}
+
+/// Begins a waza, if nothing else is going on.
+fn Judoka.start(mut j: Judoka, w: bbox3d.World, waza: Waza) fails { bbox3d.WorldError } {
+    if j.doing is .Some(_) || j.stance is .None || j.step is .Some(_) { return }
+    let s = j.sense(w)?
+    j.doing = .Some(Doing { waza: waza.clone(), origin: s.center[PELVIS], rear_foot: s.turn[if j.leads_left { RIGHT_FOOT } else { LEFT_FOOT }] })
+}
+
+/// What goes to a place `away`, and gets there in `rest` seconds at the speed `arrives`. When it is late it goes on as a spring.
+priv fn hurry(away: Vec3, speed: Vec3, rest: f32, arrives: Vec3) -> Vec3 {
+    if rest < SOON { return away.scale(HOLD * HOLD).sub(speed.scale(2.0 * HOLD)) }
+    away.scale(6.0 / (rest * rest)).sub(speed.scale(4.0 / rest)).sub(arrives.scale(2.0 / rest))
+}
+priv const SOON: f32 = 0.03
+priv const HOLD: f32 = 40.0
+
+/// How much each thing matters, in kilograms and in kg·m².
+priv const FIST: f32 = 60.0
+priv const TURN: f32 = 60.0
+priv const GAZE: f32 = 1.0
+
+/// How the pelvis is turned about the vertical from the guard, towards the punch, in radians.
+priv fn turned(from: Turn, to: Turn) -> f32 { to.mul(from.inverse()).vector().y }
+
+/// What a waza asks for now. It changes how the parts that it uses hold their place, and returns the rest.
+fn Judoka.intend(j: Judoka, w: bbox3d.World, s: Sense, d: Doing, stance: Stance, mut ways: Vec<Freedom>, mut feet: Vec<Footing>) -> Vec<Pull> fails { bbox3d.WorldError } {
+    let out: Vec<Pull> = []
+    // Positive is towards the punch of the back hand.
+    let side = if j.leads_left { 1.0f32 } else { -1.0f32 }
+    let front_first = if j.leads_left { 4u64 } else { 10u64 }
+    let rear_first = 14 - front_first
+    let zero = vec3(0.0, 0.0, 0.0)
+    if d.now(.Hips) is .Some(a) {
+        let goal = Turn.about(UP, side * a.much * PI / 180.0).mul(stance.pelvis)
+        let wants = hurry(goal.mul(s.turn[PELVIS].inverse()).vector(), s.spin[PELVIS], a.until - d.time, zero)
+        for (i, x) in [(3u64, wants.x), (4u64, wants.y), (5u64, wants.z)] {
+            ways[i].wanted = x
+            ways[i].matters = 5.0
+        }
+    }
+    let chest = stance.pelvis.mul(stance.bends[ABDOMEN]).mul(stance.bends[CHEST])
+    if d.now(.Shoulders) is .Some(a) {
+        let goal = Turn.about(UP, side * a.much * PI / 180.0).mul(chest)
+        let wants = hurry(goal.mul(s.turn[CHEST].inverse()).vector(), s.spin[CHEST], a.until - d.time, zero)
+        out.push(Pull { segment: CHEST, at: s.joint[CHEST], wants, turns: true, matters: TURN })
+        for i in 6..ways.len() { if ways[i].segment == ABDOMEN || ways[i].segment == CHEST { ways[i].matters = 0.2 } }
+    }
+    for (part, first, own) in [(What.RearFist, rear_first, -side), (What.FrontFist, front_first, side)] {
+        let .Some(a) = d.now(part) else { continue }
+        let hand = first + 2
+        let (c, speed) = (w.body_world_center(j.bodies[hand])?, ours(w.body_linear_velocity(j.bodies[hand])?))
+        let at = vec3(c.x, c.y, c.z)
+        let (goal, arrives) = if a.place == .Hikite {
+            (s.joint[PELVIS].add(s.turn[PELVIS].apply(vec3(own * 0.20, 0.14, 0.04))), zero)
+        } else {
+            let high = if a.place == .Jodan { j.heights[0] } else if a.place == .Chudan { j.heights[1] } else { j.heights[2] }
+            (vec3(d.origin.x, high, d.origin.z).add(j.ahead.scale(a.much)), j.ahead.scale(a.arrives))
+        }
+        out.push(Pull { segment: hand, at, wants: hurry(goal.sub(at), speed, a.until - d.time, arrives), turns: false, matters: FIST })
+        for i in 6..ways.len() { if ways[i].segment == first || ways[i].segment == first + 1 { ways[i].matters = 0.1 } }
+    }
+    // The eyes stay on the rival, and the back foot turns with the hips.
+    let gaze = chest.mul(stance.bends[HEAD]).mul(s.turn[HEAD].inverse()).vector()
+    out.push(Pull { segment: HEAD, at: s.joint[HEAD], wants: gaze.scale(400.0).sub(s.spin[HEAD].scale(40.0)), turns: true, matters: GAZE })
+    let rear = if j.leads_left { RIGHT_FOOT } else { LEFT_FOOT }
+    for i in 0..feet.len() {
+        if feet[i].foot != rear || feet[i].share == 0.0 { continue }
+        let goal = Turn.about(UP, PIVOT * turned(stance.pelvis, s.turn[PELVIS])).mul(d.rear_foot)
+        feet[i].turns.y = goal.mul(s.turn[rear].inverse()).vector().y * 900.0 - s.spin[rear].y * 60.0
+    }
+    out
+}
+
+/// The part of the turn of the hips that the back foot makes.
+priv const PIVOT: f32 = 0.6
+
+/// The part of the weight that the left foot should have now.
+fn Judoka.left_share(j: Judoka, stance: Stance) -> f32 {
+    let .Some(d) = j.doing else { return stance.left }
+    let .Some(a) = d.now(.Weight) else { return stance.left }
+    let goal = if j.leads_left { a.much / 100.0 } else { 1.0 - a.much / 100.0 }
+    stance.left + (goal - stance.left) * std.num.clamp((d.time - a.from) / (a.until - a.from), 0.0f32, 1.0f32)
+}
+
+test "a waza is read as it is written" {
+    let w = read_waza("one", "# of the back hand\n0.10-0.30  hips 50\n\n0.2-0.4 rear fist chudan 0.8 arrives 3 # fast\n0.2-0.4 front fist hikite\n0.5-0.9 guard\n")?
+    assert w.aims.len() == 4
+    assert w.aims[0].part == .Hips && w.aims[0].much == 50.0 && w.aims[0].from == 0.1
+    assert w.aims[1].part == .RearFist && w.aims[1].place == .Chudan && w.aims[1].arrives == 3.0
+    assert w.aims[2].place == .Hikite
+    let d = Doing { waza: w, time: 0.35, origin: vec3(0.0, 0.0, 0.0), rear_foot: Turn {} }
+    assert d.now(.Hips) is .Some(_) && d.now(.Weight) is .None && !d.is_over()
+    d.time = 0.6
+    assert d.now(.Hips) is .None
+}
+
+test "a waza that cannot be understood says where" {
+    for (text, says) in [("0.1-0.3 hips", "line 1: it needs how much"), ("0.1-0.3 hips 5\n0.3-0.1 guard", "line 2: it ends before it begins"), ("0.1-0.2 knee 5", "knee is not")] {
+        try {
+            let _ = read_waza("bad", text)?
+            assert false
+        } catch { BadFile { what } => assert what.contains(says) }
+    }
+}
