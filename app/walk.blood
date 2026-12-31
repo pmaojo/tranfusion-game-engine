@@ -191,24 +191,24 @@ fn Judoka.pivots_by(j: Judoka, p: Pivot, s: Sense, foot: u64) -> f32 {
 /// The numbers of going from one place to another.
 @derive(Copy, Show) struct Gait {
     /// How hard it presses to bring its weight over a foot, and to fall as planned while the other goes.
-    leans: f32 = 4.533508
-    follows: f32 = 9.060852
+    leans: f32 = 4.659254
+    follows: f32 = 9.151926
     /// Cycles per second of the height when a step needs another one, and the part of a straight leg that it dares to use.
-    stoops: f32 = 0.684555
-    stretch: f32 = 0.965874
+    stoops: f32 = 0.642278
+    stretch: f32 = 0.971637
     /// How near its weight has to be before it lifts a foot, in meters, and how many seconds it waits for that at most.
-    ready: f32 = 0.022671
+    ready: f32 = 0.024136
     patience: f32 = 0.300000
     /// How high the foot goes, and how fast it corrects its way, each second.
-    clears: f32 = 0.021345
-    tracks: f32 = 35.033210
+    clears: f32 = 0.023023
+    tracks: f32 = 34.751605
     /// What matters, against the figure: the foot in the air, what moves the whole body, and how the feet share it.
-    swinging: f32 = 1.778977
+    swinging: f32 = 1.819489
     ground: f32 = 3.000000
-    sharing: f32 = 0.132086
+    sharing: f32 = 0.145243
     /// What a muscle or a foot has, and the range of a joint. Harder than this, the body shakes from one limit to another.
-    firmly: f32 = 13.091705
-    bones: f32 = 0.923951
+    firmly: f32 = 13.970852
+    bones: f32 = 0.965975
 }
 
 const GAIT_NUMBERS: u64 = 13

@@ -13,6 +13,8 @@ namespace tranfusion_app
     turned: f32
     /// Meters from where the front foot should be, seen from the back one, and degrees that the pelvis and the worst foot are off.
     feet_off: f32
+    /// Degrees from where it should look in the end.
+    face_off: f32
     hips_off: f32
     toes_off: f32
 }
@@ -61,9 +63,13 @@ fn try_paces(figure: Figure, waza: Waza, times: u64, skill: Skill, nudge: u64) -
     let wanted = if j.stance is .Some(x) { x.pelvis } else { s.turn[PELVIS] }
     Paces {
         stands: done == times, times: done, seconds: ticks.to_f32() / 60.0, ahead: away.dot(towards(yaw)), left: away.dot(towards(yaw + 0.5 * PI)), turned: turned * 180.0 / PI,
+        face_off: near(j.facing - yaw - waza.turns() * times.to_f32() * PI / 180.0, 0.0).abs() * 180.0 / PI,
         feet_off: forward.sub(j.dachi.forward(j.facing, j.leads_left)).length(), hips_off: near(yaw_of(s.turn[PELVIS]) - yaw_of(wanted), 0.0).abs() * 180.0 / PI, toes_off: toes * 180.0 / PI,
     }
 }
+
+/// Whether it ends on its feet, in its guard and looking where it has to.
+priv fn Paces.is_good(p: Paces) -> bool { p.stands && p.feet_off < 0.25 && p.hips_off < 20.0 && p.face_off < 5.0 }
 
 /// Says how both do the first ways of moving, or all, after each of some light pushes.
 fn walk_all(times: u64, first: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
@@ -72,9 +78,11 @@ fn walk_all(times: u64, first: u64) needs { std.sys.Fs, std.sys.Stdio } fails { 
         for i in 0..std.num.min(first, FOOTWORK.len()) {
             let name = FOOTWORK[i]
             let (whole, done, feet, hips, seconds): (u64, u64, f32, f32, f32) = (0, 0, 0.0, 0.0, 0.0)
-            let (least, mean): (f32, f32) = (10000.0, 0.0)
+            let (least, mean, well): (f32, f32, u64) = (10000.0, 0.0, 0)
+            let waza = waza_named(name)?
             for nudge in 0..NUDGES {
-                let p = try_paces(f, waza_named(name)?, times, .{}, nudge)?
+                let p = try_paces(f, waza, times, .{}, nudge)?
+                if p.is_good() { well += 1 }
                 done += p.times
                 if !p.stands { continue }
                 whole += 1
@@ -84,7 +92,7 @@ fn walk_all(times: u64, first: u64) needs { std.sys.Fs, std.sys.Stdio } fails { 
                 mean += p.seconds
                 least = std.num.min(least, p.turned.abs() / times.to_f32())
             }
-            say("  $name: $whole of $NUDGES stand, ${done} of ${times * NUDGES} times; ${mean / std.num.max(whole, 1).to_f32()} s and at most ${seconds}, turned at least ${least} each, feet ${feet} m and hips ${hips} off")?
+            say("  $name: $well of $NUDGES go well, $whole of $NUDGES stand, ${done} of ${times * NUDGES} times; ${mean / std.num.max(whole, 1).to_f32()} s and at most ${seconds}, turned at least ${least} each, feet ${feet} m and hips ${hips} off")?
         }
     }
 }
@@ -167,9 +175,10 @@ test "holding the key to walk for four seconds makes nobody fall" { provide { st
 }
 
 /// Goes into a stance, holds it for two seconds and comes back to the guard.
-fn try_stance(figure: Figure, name: str) -> Held fails { bbox3d.WorldError, BadFile } {
+fn try_stance(figure: Figure, name: str, skill: Skill) -> Held fails { bbox3d.WorldError, BadFile } {
     let s = Simulation.new(tatami(), .None)?
     s.release([figure.clone()])?
+    s.people[0].skill = skill
     let begun = s.people[0].sense(s.world)?
     let high = begun.center[PELVIS].y
     let head = s.people[0].now[HEAD].at.y
@@ -197,7 +206,7 @@ fn hold_all() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFi
     for f in fighters(FIGHTERS)? {
         say("${f.kilograms} kg")?
         for name in STANCES {
-            let h = try_stance(f, name)?
+            let h = try_stance(f, name, .{})?
             let d = dachi_named(name) ?? Dachi { ahead: 0.0, beside: 0.0, front_out: 0.0, rear_out: 0.0 }
             say("  $name: ${if h.stands { "stands" } else { "FALLS" }}, ${if h.returns { "returns" } else { "DOES NOT return" }}; off: feet ${h.feet_off} m, toes ${h.toes_off}; front ${h.front} of ${d.weight}, height ${h.height} of ${d.height}")?
         }
@@ -208,7 +217,7 @@ fn hold_all() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFi
 priv fn hold(names: [str]) -> bool needs { std.sys.Fs } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
     for f in fighters(FIGHTERS)? {
         for name in names {
-            let (h, d) = (try_stance(f, name)?, dachi_named(name) ?? Dachi { ahead: 0.0, beside: 0.0, front_out: 0.0, rear_out: 0.0 })
+            let (h, d) = (try_stance(f, name, .{})?, dachi_named(name) ?? Dachi { ahead: 0.0, beside: 0.0, front_out: 0.0, rear_out: 0.0 })
             if !h.stands || !h.returns || h.feet_off > 0.1 || (h.front - d.weight).abs() > 0.05 || (h.height - d.height).abs() > 0.03 { return false }
         }
     }

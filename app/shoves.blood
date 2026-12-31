@@ -87,8 +87,10 @@ fn tell_shove(who: u64, side: f32, force: f32) needs { std.sys.Fs, std.sys.Stdio
     }
 }
 
+priv const PRACTISED: [str; 8] = ["zenkutsu", "kokutsu", "kiba", "sanchin", "hangetsu", "hachiji", "sochin", "teiji"]
+
 /// How badly someone does with these numbers: pushes from sides that change with `done`, and some ways of moving.
-priv fn toughness(people: [Figure], ways: [Waza], skill: Skill, done: f32) -> f32 fails { bbox3d.WorldError } {
+priv fn toughness(people: [Figure], ways: [Waza], skill: Skill, done: f32) -> f32 fails { bbox3d.WorldError, BadFile } {
     let sum: f32 = 0.0
     for who in 0..people.len() {
         for i in 0u64..14 {
@@ -100,7 +102,14 @@ priv fn toughness(people: [Figure], ways: [Waza], skill: Skill, done: f32) -> f3
         }
         for i in 0..ways.len() {
             let p = try_paces(people[who], ways[i], 1, skill, 1 + ((done * 40.0).to_u64() + i) % (NUDGES - 1))?
-            sum += if p.stands { 0.3 * p.seconds + 2.0 * std.num.min(p.feet_off, 0.5f32) + 0.01 * std.num.min(p.hips_off, 60.0f32) + 0.02 * std.num.min((p.turned.abs() - ways[i].turns()).abs(), 120.0f32) } else { 5.0 }
+            sum += if p.stands { 0.3 * p.seconds + 2.0 * std.num.min(p.feet_off, 0.5f32) + 0.01 * std.num.min(p.hips_off, 60.0f32) + 0.02 * std.num.min(p.face_off, 120.0f32) } else { 5.0 }
+        }
+        // Two of the harder stances, others in each round.
+        for i in 0u64..2 {
+            let name = PRACTISED[((done * 40.0).to_u64() + i * 4 + who) % PRACTISED.len()]
+            let h = try_stance(people[who], name, skill)?
+            let d = dachi_named(name) ?? Dachi { ahead: 0.0, beside: 0.0, front_out: 0.0, rear_out: 0.0 }
+            sum += if h.stands { 4.0 * std.num.min(h.feet_off, 0.5f32) + 2.0 * std.num.min((h.front - d.weight).abs(), 0.5f32) + (if h.returns { 0.0 } else { 2.0 }) } else { 4.0 }
         }
     }
     sum
@@ -121,7 +130,7 @@ fn learn_to_hold(seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fai
     }
     spread[SKILL_NUMBERS + 3] = 0.015
     let (best, least) = search(middle, spread, seed, rounds, 24, { x: Vec<f32>, done: f32 =>
-        try { toughness(people, ways, both_skills(x), done)? } catch { why => as_bad_as_it_gets(why) }
+        try { toughness(people, ways, both_skills(x), done)? } catch { bbox3d.WorldError.InvalidInput | bbox3d.WorldError.TooManyShapes | bbox3d.WorldError.StaleId | bbox3d.WorldError.NotStatic | bbox3d.WorldError.WrongJointType | BadFile { .. } => 1000.0 }
     })
     say("$least: ${both_skills(best)}")?
 }

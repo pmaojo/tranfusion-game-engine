@@ -10,6 +10,12 @@
 /// - `tranfusion walk 3` does each way of moving 3 times, after each of eight light pushes, and tells how it went.
 /// - `tranfusion stances` goes into each stance and back, and tells how it is held.
 /// - `tranfusion stroll 1 7` looks for better numbers to walk with, from the seed 1 and in 7 rounds.
+/// - `tranfusion shoves` pushes both from twelve sides and with five forces, and tells which ones they take.
+/// - `tranfusion shove 0 3 4` tells step by step how Kenji (0) or Ren (1) takes one from the side 3 with 4 N/kg.
+/// - `tranfusion harden 1 6` looks for better numbers not to fall with, from the seed 1 and in 6 rounds.
+/// - `tranfusion jumps` jumps up and ahead after each of eight light pushes, and tells how they land.
+/// - `tranfusion jump 0 jump-ahead` tells one of those jumps step by step.
+/// - `tranfusion bounce 1 8` looks for better numbers to jump with, from the seed 1 and in 8 rounds.
 /// - `tranfusion shot out.rgba 90` writes the pixels of the scene after 90 steps, 1280 by 720 with 4 bytes each, without a window.
 ///   `dojo`, `fall` or `laboratory` can follow, and then a waza or a stance.
 namespace tranfusion_app

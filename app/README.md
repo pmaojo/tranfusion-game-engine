@@ -26,6 +26,8 @@ esferas, la única con algo que mover con el teclado.
 | W, S, D | Kenji avanza en tsugi-ashi, retrocede, o anda en ayumi-ashi, mientras se mantenga la tecla |
 | A, Q | Kenji da media vuelta en tenkan, o en tenkai |
 | Flechas | Lo mismo que W, S, D y A, Ren |
+| Espacio, J | Kenji salta hacia arriba, o hacia delante |
+| K | Ren salta hacia arriba |
 | 1 a 9 | Kenji pasa a la guardia, zenkutsu, kokutsu, kiba, neko-ashi, sanchin, fudo, hachiji o moto |
 | E | Empuja a los luchadores hacia atrás por el pecho |
 | F | Los deja sin fuerza, y caen |
@@ -61,6 +63,9 @@ Nada los sujeta. En cada instante ([balance.blood](balance.blood)) el luchador n
 dentro de la planta. Luego calcula de una vez el esfuerzo de todas las articulaciones ([effort.blood](effort.blood)), porque lo que levanta el
 pecho gira la pelvis al revés, y se lo pide a los músculos. Si las plantas no bastan, da un paso hacia donde cae.
 
+Ese paso ([recovery.blood](recovery.blood)) lo da el pie que mejor frena la caída, y mientras va por el aire se corrige dónde pisa. Da los que
+hagan falta. Cuando recupera el equilibrio vuelve solo a la guardia y sigue con lo que estuviera haciendo, si lo ha interrumpido dos veces como mucho.
+
 `./target/tranfusion-app measure` mide cuánto aguantan: 20 segundos en guardia, y el mayor empujón en el pecho, de 0,2 s, que resisten hacia cada
 lado. `./target/tranfusion-app learn 1 12` busca mejores números para el controlador probando, sin ventana, desde la semilla 1 y en 12 rondas. Es
 una búsqueda al azar que se queda con lo que mejor aguanta, sin red neuronal.
@@ -71,6 +76,9 @@ una búsqueda al azar que se queda con lo que mejor aguanta, sin red neuronal.
 | Ren, 63 kg | 240 N | 240 N | 180 N | 180 N |
 
 Cerca de esos límites el resultado cambia con muy poco. Las pruebas exigen 1,5 N por kilo hacia cualquier lado.
+
+`./target/tranfusion-app shoves` los empuja desde doce lados con cinco fuerzas, de 2 a 6 N por kilo, 120 empujones en total. @SHOVES@
+`shove 0 3 4` cuenta paso a paso cómo encaja Kenji uno de 4 N por kilo desde el lado 3, y `harden 1 6` practica a la vez empujones, movimientos y posturas.
 
 ## Los desplazamientos
 
@@ -106,6 +114,17 @@ Las medias vueltas van a pasos cortos y son lentas: de 2,5 a 4 segundos.
 Kenji, que también se cae al volver de musubi, heisoku y neko-ashi. En las que aguantan, los pies quedan a 8 cm o menos de donde se piden, y el
 peso y la altura, a un 2 % como mucho. `./target/tranfusion-app stroll 1 7` practica los números del paso desde la semilla 1, en 7 rondas.
 
+## Los saltos
+
+```
+# Se agacha, empuja con las piernas y cae de pie.
+0.00-0.30  jump 0.20 ahead 0.40
+```
+
+Dice cuánto sube el centro del cuerpo y cuánto avanza. Todo sale de las piernas ([leap.blood](leap.blood)): se agacha, empuja procurando no
+despegar girando, porque en el aire ya no tiene remedio, lleva los pies a donde podrán frenar y amortigua con las rodillas. `./target/tranfusion-app jumps`
+los mide tras ocho empujones suaves, y `bounce 1 8` los practica. @JUMPS@
+
 El tsuki no se ha vuelto a practicar desde que cambió el equilibrio, y se queda corto: el puño de Kenji llega a 3,0 m/s y el de Ren a 5,2, y
 los karatecas medidos pasan de 7.
 
@@ -118,4 +137,5 @@ Budopath ya reunió y midió datos (`docs/memoria-biomecanica.md` de ese reposit
 | [Kyokushin, Szczęsna 2021](https://doi.org/10.6084/m9.figshare.c.4981073) | 37 karatekas, 3229 golpes a 250 Hz, también con oponente; 9,9 GB en C3D | CC0 |
 | [Katas de Shotokan, InfoMus](http://www.infomus.org/karate/eyesweb_dataset_karate_eng.php) | 7 karatekas, Bassai Dai y Heian Yondan a 250 Hz | CC BY 4.0, por confirmar |
 | [AI4Animation](https://github.com/sebastianstarke/AI4Animation) | Capturas y redes de movimiento | CC BY-NC 4.0, sin redistribuir |
+| Caminar y girar, 23 personas (`dataset.zip`, aportado el 31-12-2026) | 254 grabaciones de 23 articulaciones a 60 Hz, sin fuerzas ni golpes. Un pie tarda 0,53 s en dar el paso (mediana de 26 480) y avanza 1,34 m | Sin comprobar: no trae ninguna |
 | [InterGen](https://github.com/tr3e/InterGen), [Inter-X](https://github.com/liangxuy/Inter-X), [Harmony4D](https://huggingface.co/datasets/Jyun-Ting/Harmony4D), [ReMoCap](https://vcai.mpi-inf.mpg.de/projects/remos/) | Movimiento de dos personas | Sin comprobar |

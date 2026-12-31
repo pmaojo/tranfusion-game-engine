@@ -20,33 +20,33 @@ struct Stance {
     gait: Gait = Gait {}
     bounce: Bounce = Bounce {}
     /// How hard the center of mass is brought back, and how much of its speed is seen coming.
-    back: f32 = 0.749303
-    ahead: f32 = 1.507168
+    back: f32 = 0.852151
+    ahead: f32 = 1.320434
     /// Cycles per second of the height, the pelvis, the trunk, the arms and the legs around where they should be.
-    height: f32 = 0.431254
-    pelvis: f32 = 2.032668
-    trunk: f32 = 1.768674
-    arms: f32 = 4.037974
-    legs: f32 = 0.410837
+    height: f32 = 0.516677
+    pelvis: f32 = 2.158834
+    trunk: f32 = 2.108987
+    arms: f32 = 4.127887
+    legs: f32 = 0.408918
     /// How much of the swing of the pelvis and of the joints is damped. 1 does not swing.
-    calm: f32 = 1.698271
+    calm: f32 = 1.699035
     /// Effort of every muscle that has nothing to do. It makes joints firm.
-    tone: f32 = 0.004369
+    tone: f32 = 0.002184
     /// The part of each sole that it dares to press with.
     sole: f32 = 1.000000
     /// It takes a step when it falls this far beyond where it dares to press, in meters.
-    margin: f32 = 0.051822
+    margin: f32 = 0.049961
     /// Seconds that a step to stop a fall lasts, and how high the foot goes.
-    swing: f32 = 0.283011
-    clears: f32 = 0.030808
+    swing: f32 = 0.274606
+    clears: f32 = 0.035404
     /// It lands farther than the body falls, by this.
-    beyond: f32 = 1.366623
+    beyond: f32 = 1.333311
     /// How much it minds that the foot that goes carries weight, when it chooses one, in meters.
-    load: f32 = 0.290282
+    load: f32 = 0.295141
     /// Cycles per second of the height while a foot goes to stop a fall.
-    crouches: f32 = 1.323535
+    crouches: f32 = 1.411767
     /// What that foot matters against the figure.
-    hurries: f32 = 0.658038
+    hurries: f32 = 2.329019
 }
 
 fn Skill.from_list(x: Vec<f32>) -> Skill {
@@ -79,6 +79,10 @@ fn Skill.from_numbers(x: [f32; 17]) -> Skill {
     for i in 0..SKILL_NUMBERS { v[i] = std.num.clamp(v[i], LEAST[i], MOST[i]) }
     Skill { back: v[0], ahead: v[1], height: v[2], pelvis: v[3], trunk: v[4], arms: v[5], legs: v[6], calm: v[7], tone: v[8], sole: v[9], margin: v[10], swing: v[11], clears: v[12], crouches: v[13], beyond: v[14], load: v[15], hurries: v[16] }
 }
+
+/// How much further the body may be from what its feet can hold when it moves on purpose, and when it leans to lift a foot.
+priv const MOVING: f32 = 2.0
+priv const LEANING: f32 = 2.0
 
 /// How many falls it takes to give up what it was doing.
 priv const PATIENT: u64 = 2
@@ -234,7 +238,7 @@ priv fn Judoka.mind_feet(mut j: Judoka, w: bbox3d.World, s: Sense, falling: Vec3
     // On the ball of a foot, the heel goes up.
     let is_up = (l.y - r.y).abs() > (if j.pivots[0] is .None && j.pivots[1] is .None { 0.02 } else { 0.05 })
     // Who is about to lift a foot on purpose does not mind that it is light.
-    let is_calm = short <= j.skill.margin * (if j.leans is .Some(_) { 2.0 } else { 1.0 })
+    let is_calm = short <= j.skill.margin * (if j.leans is .Some(_) { LEANING } else if j.doing is .Some(_) || j.changing is .Some(_) { MOVING } else { 1.0 })
     if (is_calm && (!is_up || j.leans is .Some(_))) || s.center[PELVIS].y < 0.5 { return }
     // First of all, not to fall. The rest can wait.
     if j.doing.clone() is .Some(d) && d.is_left() && d.waza.name != "guard" && d.tries < PATIENT { j.put_off = .Some(Doing { tries: d.tries + 1, ..d }) }
