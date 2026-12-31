@@ -68,6 +68,35 @@ fn try_paces(figure: Figure, waza: Waza, times: u64, skill: Skill, nudge: u64) -
     }
 }
 
+/// Tells how someone does something `times` in a row, each fifteenth of a second: what moves, what it waits for and how the feet are.
+fn tell_pace(who: u64, waza: Waza, times: u64, nudge: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    let world = bbox3d.World.new(bbox3d.WorldDef { gravity: .{ y: -9.81 } })?
+    let mat = world.create_body(bbox3d.BodyDef { position: bbox3d.Pos.new(0.0, -0.5, 0.0) })?
+    let _ = world.create_hull(mat, .{}, bbox3d.Hull.from_box(20.0, 0.5, 20.0))?
+    let people: Vec<Judoka> = [Judoka.new(mut world, fighters(FIGHTERS)?[std.num.min(who, 1)])?]
+    if nudge > 0 { people[0].push(towards(0.9 * nudge.to_f32()).scale(NUDGE * people[0].kilograms)) }
+    for _ in 0..45 { step_with(mut world, mut people)? }
+    for _ in 0..times {
+        people[0].start(world, waza)?
+        let ticks: u64 = 0
+        for i in 0u64..480 {
+            if i % 4 == 0 {
+                let j = people[0].clone()
+                let s = j.sense(world)?
+                let (l, r) = (j.sole(s, LEFT_FOOT), j.sole(s, RIGHT_FOOT))
+                let forward = flat(if j.leads_left { l.sub(r) } else { r.sub(l) })
+                let does = if j.doing is .Some(d) { "${d.waza.name} ${(d.time * 100.0).round()} waited ${(d.waited * 100.0).round()}" } else if j.put_off is .Some(_) { "put off" } else { "-" }
+                let moves = if j.step is .Some(x) { "${if x.foot == LEFT_FOOT { "L" } else { "R" }}${if x.going is .Some(g) && g.catches { " CATCHES" } else { "" }} ${(x.time * 100.0).round()}" } else { "-" }
+                say("$i: $does | step $moves | faces ${(j.facing * 180.0 / PI).round()} hips ${(yaw_of(s.turn[PELVIS]) * 180.0 / PI).round()} | feet ${(forward.sub(j.dachi.forward(j.facing, j.leads_left)).length() * 100.0).round()} cm off, up ${(l.y * 100.0).round()} ${(r.y * 100.0).round()} | speed ${(flat(s.velocity).length() * 100.0).round()} high ${(s.center[PELVIS].y * 100.0).round()}")?
+            }
+            step_with(mut world, mut people)?
+            if people[0].doing is .Some(_) || people[0].changing is .Some(_) || people[0].put_off is .Some(_) { ticks = i }
+            if i > ticks + 30 || people[0].now[HEAD].at.y < 0.8 { break }
+        }
+        say("")?
+    }
+}
+
 /// Whether it ends on its feet, in its guard and looking where it has to.
 priv fn Paces.is_good(p: Paces) -> bool { p.stands && p.feet_off < 0.25 && p.hips_off < 20.0 && p.face_off < 5.0 }
 
@@ -81,7 +110,7 @@ fn walk_all(times: u64, first: u64) needs { std.sys.Fs, std.sys.Stdio } fails { 
             let (least, mean, well): (f32, f32, u64) = (10000.0, 0.0, 0)
             let waza = waza_named(name)?
             for nudge in 0..NUDGES {
-                let p = try_paces(f, waza, times, .{}, nudge)?
+                let p = try_paces(f, waza, times, f.skill, nudge)?
                 if p.is_good() { well += 1 }
                 done += p.times
                 if !p.stands { continue }
@@ -116,7 +145,7 @@ fn learn_to_walk(seed: u64, rounds: u64, first: u64, times: u64) needs { std.sys
     let (best, least) = search(middle, spread, seed, rounds, 24, { x: Vec<f32>, _: f32 =>
         try {
             let (sum, gait): (f32, Gait) = (0.0, Gait.from_list(x))
-            for f in people { for waza in ways { for nudge in [1u64, 4] { sum += try_paces(f, waza, times, Skill { gait }, nudge)?.cost(times) } } }
+            for f in people { for waza in ways { for nudge in [1u64, 4] { sum += try_paces(f, waza, times, Skill { gait, ..f.skill }, nudge)?.cost(times) } } }
             sum
         } catch { why => as_bad_as_it_gets(why) }
     })
@@ -128,7 +157,7 @@ priv fn goes_well(name: str, times: u64) -> bool needs { std.sys.Fs } fails { st
     let waza = waza_named(name)?
     for f in fighters(FIGHTERS)? {
         for (n, nudge) in [(times, 0u64), (1, 2), (1, 5)] {
-            let p = try_paces(f, waza, n, .{}, nudge)?
+            let p = try_paces(f, waza, n, f.skill, nudge)?
             if !p.stands || p.feet_off > 0.25 || p.hips_off > 20.0 { return false }
         }
     }
@@ -140,7 +169,7 @@ test "both go back in tsugi-ashi and keep the guard" { provide { std.sys.Host } 
 test "both walk in ayumi-ashi, and the guard changes sides" { provide { std.sys.Host } { assert goes_well("ayumi-ashi", 1)? } }
 test "a pace in ayumi-ashi takes the body ahead" {
     provide { std.sys.Host } {
-        for f in fighters(FIGHTERS)? { assert try_paces(f, waza_named("ayumi-ashi")?, 1, .{}, 0)?.ahead > 0.25 }
+        for f in fighters(FIGHTERS)? { assert try_paces(f, waza_named("ayumi-ashi")?, 1, f.skill, 0)?.ahead > 0.25 }
     }
 }
 
@@ -206,7 +235,7 @@ fn hold_all() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFi
     for f in fighters(FIGHTERS)? {
         say("${f.kilograms} kg")?
         for name in STANCES {
-            let h = try_stance(f, name, .{})?
+            let h = try_stance(f, name, f.skill)?
             let d = dachi_named(name) ?? Dachi { ahead: 0.0, beside: 0.0, front_out: 0.0, rear_out: 0.0 }
             say("  $name: ${if h.stands { "stands" } else { "FALLS" }}, ${if h.returns { "returns" } else { "DOES NOT return" }}; off: feet ${h.feet_off} m, toes ${h.toes_off}; front ${h.front} of ${d.weight}, height ${h.height} of ${d.height}")?
         }
@@ -217,7 +246,7 @@ fn hold_all() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFi
 priv fn hold(names: [str]) -> bool needs { std.sys.Fs } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
     for f in fighters(FIGHTERS)? {
         for name in names {
-            let (h, d) = (try_stance(f, name, .{})?, dachi_named(name) ?? Dachi { ahead: 0.0, beside: 0.0, front_out: 0.0, rear_out: 0.0 })
+            let (h, d) = (try_stance(f, name, f.skill)?, dachi_named(name) ?? Dachi { ahead: 0.0, beside: 0.0, front_out: 0.0, rear_out: 0.0 })
             if !h.stands || !h.returns || h.feet_off > 0.1 || (h.front - d.weight).abs() > 0.05 || (h.height - d.height).abs() > 0.03 { return false }
         }
     }

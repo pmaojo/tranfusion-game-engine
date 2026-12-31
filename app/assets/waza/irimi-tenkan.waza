@@ -1,14 +1,11 @@
 # The back foot goes in, and then half a turn as in tenkan.
 0.00-0.42  stance moto
 0.00-0.42  rear foot passes
-0.67-1.02  stance guard
-0.67-1.02  rear foot to guard
-1.15-1.81  face 60
-1.20-1.48  rear foot to guard
-1.53-1.81  front foot to guard
-1.91-2.57  face 60
-1.96-2.24  rear foot to guard
-2.29-2.57  front foot to guard
-2.67-3.33  face 60
-2.72-3.00  rear foot to guard
-3.05-3.33  front foot to guard
+0.62-0.97  stance guard
+0.62-0.97  rear foot to guard
+1.05-1.71  face 90
+1.10-1.38  rear foot to guard
+1.43-1.71  front foot to guard
+1.77-2.43  face 90
+1.82-2.10  rear foot to guard
+2.15-2.43  front foot to guard

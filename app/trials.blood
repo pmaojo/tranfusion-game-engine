@@ -58,9 +58,9 @@ fn try_push(figure: Figure, skill: Skill, push: Vec3, seconds: f32) -> Outcome f
 }
 
 /// How both stand, and the hardest push that each one takes from every side, in newtons.
-fn measure(skill: Skill) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+fn measure() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
     for f in fighters(FIGHTERS)? {
-        say("${f.kilograms} kg: ${try_push(f, skill, vec3(0.0, 0.0, 0.0), 20.0)?}")?
+        say("${f.kilograms} kg: ${try_push(f, f.skill, vec3(0.0, 0.0, 0.0), 20.0)?}")?
         // From where they look: what is ahead of them and to their left.
         let ahead = f.place.turn.apply(vec3(0.0, 0.0, 1.0))
         let left = f.place.turn.apply(vec3(1.0, 0.0, 0.0))
@@ -68,7 +68,7 @@ fn measure(skill: Skill) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoE
             let most: f32 = 0.0
             for i in 1..41 {
                 let n = i.to_f32() * 20.0
-                if !try_push(f, skill, way.scale(n), 5.0)?.stands { break }
+                if !try_push(f, f.skill, way.scale(n), 5.0)?.stands { break }
                 most = n
             }
             say("  $name: $most N")?
@@ -155,7 +155,6 @@ fn learn(seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std
     })
     let skill = Skill.from_list(best)
     say("$least: $skill")?
-    measure(skill)?
 }
 
 fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }

@@ -185,6 +185,7 @@ fn Judoka.new(mut w: bbox3d.World, f: Figure) -> Judoka fails { bbox3d.WorldErro
         if solids[foot].sole is .Some(box) { soles[k] = Sole { middle: box.1.sub(vec3(0.0, box.0.y, 0.0)), half: box.0 } }
     }
     let j = Judoka {
+        skill: f.skill,
         soles, stance: .None,
         muscles: Vec.filled(segments.len(), [[Muscle {}; 2]; 3]), segments: move segments, bodies: move bodies, joints: move joints, kilograms: f.kilograms,
         before: poses.clone(), now: move poses, joint_at: move joint_at, rest: [r.turn for r in rest],

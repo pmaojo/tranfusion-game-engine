@@ -1,10 +1,7 @@
-# Half a turn round the front foot, in three thirds. The same foot stays in front.
-0.00-0.66  face 60
+# Half a turn round the front foot, in two quarters. The same foot stays in front.
+0.00-0.66  face 90
 0.05-0.33  rear foot to guard
 0.38-0.66  front foot to guard
-0.76-1.42  face 60
-0.81-1.09  rear foot to guard
-1.14-1.42  front foot to guard
-1.52-2.18  face 60
-1.57-1.85  rear foot to guard
-1.90-2.18  front foot to guard
+0.72-1.38  face 90
+0.77-1.05  rear foot to guard
+1.10-1.38  front foot to guard

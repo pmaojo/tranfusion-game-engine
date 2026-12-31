@@ -191,7 +191,7 @@ fn Judoka.pivots_by(j: Judoka, p: Pivot, s: Sense, foot: u64) -> f32 {
 /// The numbers of going from one place to another.
 @derive(Copy, Show) struct Gait {
     /// How hard it presses to bring its weight over a foot, and to fall as planned while the other goes.
-    leans: f32 = 5.123871
+    leans: f32 = 3.0
     follows: f32 = 8.807367
     /// Cycles per second of the height when a step needs another one, and the part of a straight leg that it dares to use.
     stoops: f32 = 0.619618
@@ -214,8 +214,8 @@ fn Judoka.pivots_by(j: Judoka, p: Pivot, s: Sense, foot: u64) -> f32 {
 const GAIT_NUMBERS: u64 = 13
 fn Gait.numbers(g: Gait) -> [f32; 13] { [g.leans, g.follows, g.stoops, g.stretch, g.ready, g.patience, g.clears, g.tracks, g.swinging, g.ground, g.sharing, g.firmly, g.bones] }
 fn Gait.from_list(x: Vec<f32>) -> Gait {
-    let least: [f32; 13] = [1.0, 1.2, 0.6, 0.9, 0.005, 0.3, 0.02, 15.0, 0.3, 3.0, 0.001, 2.0, 0.1]
-    let most: [f32; 13] = [12.0, 10.0, 4.0, 0.985, 0.05, 1.5, 0.1, 60.0, 60.0, 400.0, 3.0, 300.0, 50.0]
+    let least: [f32; 13] = [1.0, 1.2, 0.3, 0.9, 0.005, 0.1, 0.012, 15.0, 0.3, 1.0, 0.001, 2.0, 0.1]
+    let most: [f32; 13] = [12.0, 10.0, 4.0, 0.985, 0.09, 1.5, 0.1, 60.0, 60.0, 400.0, 3.0, 300.0, 50.0]
     let v: [f32; 13] = [0.0; 13]
     for i in 0..GAIT_NUMBERS { v[i] = std.num.clamp(x[i], least[i], most[i]) }
     Gait { leans: v[0], follows: v[1], stoops: v[2], stretch: v[3], ready: v[4], patience: v[5], clears: v[6], tracks: v[7], swinging: v[8], ground: v[9], sharing: v[10], firmly: v[11], bones: v[12] }

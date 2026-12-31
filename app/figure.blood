@@ -2,7 +2,8 @@
 namespace tranfusion_app
 
 /// `local` goes by the joints of the model, each in the frame of its parent.
-struct Figure { model: Model, place: Pose, local: Vec<Pose>, kilograms: f32 = 70.0 }
+/// What someone looks like, where they are, and what they have practised.
+struct Figure { model: Model, place: Pose, local: Vec<Pose>, kilograms: f32 = 70.0, skill: Skill = Skill {} }
 
 fn Figure.at_rest(move model: Model, place: Pose) -> Figure {
     let local: Vec<Pose> = [j.rest for j in model.joints]
@@ -57,6 +58,7 @@ fn fighters(folder: str) -> Vec<Figure> needs { std.sys.Fs } fails { std.sys.IoE
             f.local[joint] = pose_from(p.local[i])?
         }
         // Proposed: Budopath does not say what they weigh.
+        f.skill = practised(p.name)
         f.kilograms = if p.name == "kenji" { 81.0 } else { 63.0 }
         out.push(move f)
     }

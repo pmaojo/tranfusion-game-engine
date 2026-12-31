@@ -8,14 +8,14 @@
 /// - `tranfusion compare gyaku-zuki` does a waza and tells how it is next to those of real karateka.
 /// - `tranfusion practise gyaku-zuki 1 12` looks for better numbers for it, from the seed 1 and in 12 rounds.
 /// - `tranfusion walk 3` does each way of moving 3 times, after each of eight light pushes, and tells how it went.
+/// - `tranfusion pace 0 tenkan 2 3` tells step by step how Kenji (0) or Ren (1) does it twice, after the third of those pushes.
 /// - `tranfusion stances` goes into each stance and back, and tells how it is held.
 /// - `tranfusion stroll 1 7` looks for better numbers to walk with, from the seed 1 and in 7 rounds.
 /// - `tranfusion shoves` pushes both from twelve sides and with five forces, and tells which ones they take.
 /// - `tranfusion shove 0 3 4` tells step by step how Kenji (0) or Ren (1) takes one from the side 3 with 4 N/kg.
-/// - `tranfusion harden 1 6` looks for better numbers not to fall with, from the seed 1 and in 6 rounds.
+/// - `tranfusion harden 0 1 6` has Kenji (0) or Ren (1) practise pushes, moves, stances and jumps, from the seed 1 and in 6 rounds.
 /// - `tranfusion jumps` jumps up and ahead after each of eight light pushes, and tells how they land.
 /// - `tranfusion jump 0 jump-ahead` tells one of those jumps step by step.
-/// - `tranfusion bounce 1 8` looks for better numbers to jump with, from the seed 1 and in 8 rounds.
 /// - `tranfusion shot out.rgba 90` writes the pixels of the scene after 90 steps, 1280 by 720 with 4 bytes each, without a window.
 ///   `dojo`, `fall` or `laboratory` can follow, and then a waza or a stance.
 namespace tranfusion_app
@@ -28,25 +28,26 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
                 let steps = std.num.parse_u64(std.sys.Env.arg(2) ?? "0")?
                 std.sys.Fs.write(std.sys.Env.arg(1) ?? "shot.rgba", shot(scene_named(std.sys.Env.arg(3) ?? "")?, steps, if std.sys.Env.arg(4) is .Some(name) { .Some(if dachi_named(name) is .Some(_) { into_stance(name)? } else { waza_named(name)? }) } else { .None })?)?
             } else if what == "measure" {
-                measure(.{})?
+                measure()?
             } else if what == "shoves" {
-                shove_all(.{})?
+                shove_all()?
             } else if what == "shove" {
                 tell_shove(number_at(1, "0")?, number_at(2, "6")?.to_f32(), number_at(3, "3")?.to_f32())?
             } else if what == "harden" {
-                learn_to_hold(number_at(1, "1")?, number_at(2, "8")?)?
+                learn_to_hold(number_at(1, "0")?, number_at(2, "1")?, number_at(3, "6")?)?
             } else if what == "jumps" {
                 jump_all()?
             } else if what == "jump" {
-                let _ = try_jump(fighters(FIGHTERS)?[std.num.min(number_at(1, "0")?, 1)], waza_named(std.sys.Env.arg(2) ?? "jump")?, 1, .{}, 0, true)?
-            } else if what == "bounce" {
-                learn_to_jump(number_at(1, "1")?, number_at(2, "8")?)?
+                let f = fighters(FIGHTERS)?[std.num.min(number_at(1, "0")?, 1)].clone()
+                let _ = try_jump(f, waza_named(std.sys.Env.arg(2) ?? "jump")?, 1, f.skill, 0, true)?
             } else if what == "learn" {
                 learn(number_at(1, "1")?, number_at(2, "20")?)?
             } else if what == "compare" {
                 compare(std.sys.Env.arg(1) ?? "gyaku-zuki")?
             } else if what == "practise" {
                 practise(std.sys.Env.arg(1) ?? "gyaku-zuki", number_at(2, "1")?, number_at(3, "12")?)?
+            } else if what == "pace" {
+                tell_pace(number_at(1, "0")?, waza_named(std.sys.Env.arg(2) ?? "tenkan")?, number_at(3, "1")?, number_at(4, "0")?)?
             } else if what == "walk" {
                 walk_all(number_at(1, "3")?, number_at(2, "8")?)?
             } else if what == "stances" {

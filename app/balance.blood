@@ -66,8 +66,8 @@ fn Skill.from_list(x: Vec<f32>) -> Skill {
 }
 
 const SKILL_NUMBERS: u64 = 17
-const LEAST: [f32; 17] = [0.1, 0.5, 0.4, 0.4, 0.5, 0.5, 0.1, 0.3, 0.0, 0.3, -0.05, 0.16, 0.02, 0.4, 0.9, 0.0, 0.5]
-const MOST: [f32; 17] = [3.0, 1.6, 4.0, 5.0, 6.0, 6.0, 4.0, 2.5, 0.2, 1.0, 0.2, 0.4, 0.1, 4.0, 1.6, 1.0, 60.0]
+const LEAST: [f32; 17] = [0.1, 0.5, 0.4, 0.4, 0.5, 0.5, 0.1, 0.3, 0.0, 0.3, -0.05, 0.16, 0.02, 0.4, 0.9, 0.0, 0.1]
+const MOST: [f32; 17] = [3.0, 1.6, 4.0, 5.0, 6.0, 6.0, 4.0, 2.5, 0.2, 1.0, 0.2, 0.4, 0.1, 4.0, 1.9, 1.0, 60.0]
 
 fn Skill.numbers(k: Skill) -> [f32; 17] {
     [k.back, k.ahead, k.height, k.pelvis, k.trunk, k.arms, k.legs, k.calm, k.tone, k.sole, k.margin, k.swing, k.clears, k.crouches, k.beyond, k.load, k.hurries]
@@ -279,7 +279,9 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     stance = j.stance.clone() ?? stance
     let home = if j.leans is .Some(p) { p } else { flat(r.add(l.sub(r).scale(j.left_share(stance)))) }
     // The ground has to be pressed beyond it, to push it back.
-    let press = falling.add(falling.sub(home).scale(if j.leans is .Some(_) { k.gait.leans } else { k.back }))
+    let press = falling.add(falling.sub(home).scale(k.back))
+    // Who leans to lift a foot goes where it wants only if it looks no further than it falls.
+    if j.leans is .Some(_) { press = truly.add(truly.sub(home).scale(k.gait.leans)) }
     if j.step is .Some(step) && step.going is .Some(g) {
         // It lets itself fall as planned: pressing the middle of the sole does that, and only what is off has to be pushed back.
         let holds = flat(if step.foot == LEFT_FOOT { r } else { l })
@@ -293,8 +295,9 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     }
     let across = flat(l.sub(r))
     let on_left = std.num.clamp(press.sub(flat(r)).dot(across) / std.num.max(across.dot(across), 0.0001f32), 0.0f32, 1.0f32)
-    let between = std.num.clamp(falling.sub(flat(r)).dot(across) / std.num.max(across.dot(across), 0.0001f32), 0.0f32, 1.0f32)
-    let off_line = falling.sub(flat(r).add(across.scale(between)))
+    let seen = if j.leans is .Some(_) { truly } else { falling }
+    let between = std.num.clamp(seen.sub(flat(r)).dot(across) / std.num.max(across.dot(across), 0.0001f32), 0.0f32, 1.0f32)
+    let off_line = seen.sub(flat(r).add(across.scale(between)))
     let near = if between > 0.5 { LEFT_FOOT } else { RIGHT_FOOT }
     let middle = j.sole(s, near)
     let short = flat(off_line.add(middle).sub(j.under(s, near, off_line.add(middle), k.sole))).length()

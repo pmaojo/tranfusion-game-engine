@@ -1,0 +1,7 @@
+/// What Kenji and Ren have found by practising, each with their own body: `tranfusion harden` looks for these numbers.
+namespace tranfusion_app
+
+fn practised(name: str) -> Skill { if name == "kenji" { KENJI } else { REN } }
+
+const KENJI: Skill = Skill {}
+const REN: Skill = Skill {}

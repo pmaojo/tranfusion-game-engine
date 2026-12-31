@@ -2,14 +2,15 @@ namespace tranfusion_app
 
 /// In guard by its own muscles, without sinking, drifting or losing the figure.
 priv fn stands_still(who: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
-    let o = try_push(fighters(FIGHTERS)?[who], .{}, vec3(0.0, 0.0, 0.0), 20.0)?
+    let f = fighters(FIGHTERS)?[who].clone()
+    let o = try_push(f, f.skill, vec3(0.0, 0.0, 0.0), 20.0)?
     o.stands && o.sank.abs() < 0.02 && o.moved < 0.05 && o.speed < 0.01 && o.bent < 0.15
 }
 
 /// With a newton and a half for each kilogram.
 priv fn stands_pushed(who: u64, x: f32, z: f32) -> bool needs { std.sys.Fs } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
     let f = fighters(FIGHTERS)?[who].clone()
-    try_push(f, .{}, vec3(x, 0.0, z).scale(1.5 * f.kilograms), 5.0)?.stands
+    try_push(f, f.skill, vec3(x, 0.0, z).scale(1.5 * f.kilograms), 5.0)?.stands
 }
 
 test "Kenji stands in guard for twenty seconds" { provide { std.sys.Host } { assert stands_still(0)? } }
@@ -27,7 +28,7 @@ test "Ren takes a push across that line" { provide { std.sys.Host } { assert sta
 test "nobody stands against a push that no person takes, nor without muscles" {
     provide { std.sys.Host } {
         let f = fighters(FIGHTERS)?[0].clone()
-        assert !try_push(f, .{}, vec3(3000.0, 0.0, 0.0), 4.0)?.stands
+        assert !try_push(f, f.skill, vec3(3000.0, 0.0, 0.0), 4.0)?.stands
         let s = Simulation.new(tatami(), .None)?
         s.release([f])?
         s.let_go()
