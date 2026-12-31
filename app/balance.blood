@@ -226,7 +226,7 @@ fn Judoka.under(j: Judoka, s: Sense, foot: u64, p: Vec3, dares: f32) -> Vec3 {
 /// Begins a step if the feet are not enough, and ends the one that there is when its foot is down.
 priv fn Judoka.mind_feet(mut j: Judoka, w: bbox3d.World, s: Sense, falling: Vec3, truly: Vec3, height: f32, short: f32, floor: f32, dt: f32) fails { bbox3d.WorldError } {
     if j.step is .Some(step) {
-        let on = Step { time: step.time + dt, ..step }
+        let on = Step { time: step.time + dt * (1.0 + j.nudges[7]), ..step }
         let takes = if step.going is .Some(g) { g.takes } else { j.skill.swing }
         let is_catch = step.going is .Some(g) && g.catches
         let is_down = on.time > 0.6 * takes && j.sole(s, step.foot).y < floor + 0.01
@@ -243,6 +243,7 @@ priv fn Judoka.mind_feet(mut j: Judoka, w: bbox3d.World, s: Sense, falling: Vec3
     // First of all, not to fall. The rest can wait.
     if j.doing.clone() is .Some(d) && d.is_left() && d.waza.name != "guard" && d.tries < PATIENT { j.put_off = .Some(Doing { tries: d.tries + 1, ..d }) }
     j.doing = .None
+    j.flows = false
     j.catch_fall(s, truly, height, if is_up { .Some(if l.y > r.y { LEFT_FOOT } else { RIGHT_FOOT }) } else { .None })
 }
 
@@ -254,6 +255,9 @@ priv fn Judoka.settle(mut j: Judoka, w: bbox3d.World, is_new: bool) fails { bbox
     for foot in [LEFT_FOOT, RIGHT_FOOT] { for i in [foot - 2, foot - 1, foot] { bends[i] = new.bends[i] } }
     j.stance = .Some(Stance { bends, left: if is_new { 0.5 } else { old.left }, ..old })
 }
+
+/// Seconds after which it is at rest.
+priv const RESTS: f32 = 0.25
 
 /// Asks each muscle for what keeps the stance, if there is one.
 fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbox3d.WorldError } {
@@ -292,6 +296,14 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
             home = g.home(holds, step.time, height)
             press = holds.add(truly.sub(home).scale(k.gait.follows))
         }
+    }
+    // What it has learnt to do better.
+    let (ahead, aside) = (towards(j.facing), towards(j.facing + 0.5 * PI))
+    if leap is .None {
+        press = press.add(ahead.scale(j.nudges[0])).add(aside.scale(j.nudges[1]))
+        // Once it rests it stands as high as its stance says.
+        stance.height += j.nudges[4] * std.num.clamp(1.0 - (j.rested - RESTS) / RESTS, 0.0f32, 1.0f32)
+        stance.pelvis = Turn.about(UP.cross(ahead), j.nudges[5]).mul(Turn.about(UP.cross(aside), j.nudges[6])).mul(stance.pelvis)
     }
     let across = flat(l.sub(r))
     let on_left = std.num.clamp(press.sub(flat(r)).dot(across) / std.num.max(across.dot(across), 0.0001f32), 0.0f32, 1.0f32)
@@ -370,7 +382,8 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
         if step.going is .Some(g) {
             let left = std.num.max(g.takes - step.time, 0.0f32)
             let will = flat(j.sole(s, other)).add(truly.sub(flat(j.sole(s, other))).scale((left * (GRAVITY / height).sqrt()).exp()))
-            let swung = j.swing(s, step, g, flat(j.sole(s, other)), will, velocity, floor)
+            let better = Going { goal: g.goal.add(ahead.scale(j.nudges[2])).add(aside.scale(j.nudges[3])), ..g }
+            let swung = j.swing(s, step, better, flat(j.sole(s, other)), will, velocity, floor)
             moves = swung.0
             turns = swung.1
         }
@@ -402,7 +415,9 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     if j.doing.clone() is .Some(d) {
         pulls = j.intend(w, s, d, stance, mut ways, mut feet)?
         if !waits { d.time += dt }
-        j.doing = if d.is_over() && j.step is .None && j.leap is .None && !waits { .None } else { .Some(d) }
+        let is_over = d.is_over() && j.step is .None && j.leap is .None && !waits
+        if is_over { j.flows = j.insists }
+        j.doing = if is_over { .None } else { .Some(d) }
     }
     let limits: Vec<(f32, f32)> = Vec.filled(6, (0.0, 0.0))
     let room: Vec<(f32, f32)> = Vec.filled(6, (0.0, 0.0))

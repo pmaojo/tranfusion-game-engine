@@ -83,7 +83,10 @@ priv fn Simulation.stands(s: Simulation, hero: bbox3d.BodyId) -> bool fails { bb
 
 fn Simulation.step(mut s: Simulation, wish: Wish) fails { bbox3d.WorldError } {
     if s.hero is .Some(i) { s.push(s.bodies[i], wish)? }
-    for i in 0..s.people.len() { if s.orders[i].clone() is .Some(waza) { s.people[i].start(s.world, waza)? } }
+    for i in 0..s.people.len() { 
+        s.people[i].insists = s.orders[i].clone() is .Some(waza) && (s.people[i].doing.clone() is .None || (s.people[i].doing.clone() is .Some(d) && d.waza.name == waza.name))
+        if s.orders[i].clone() is .Some(waza) { s.people[i].start(s.world, waza)? }
+    }
     if s.people.is_empty() { s.world.step(STEP, 4)? } else { step_with(mut s.world, mut s.people)? }
     s.before = std.mem.replace(mut s.now, [])
     for body in s.bodies {

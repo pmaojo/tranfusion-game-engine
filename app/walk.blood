@@ -81,16 +81,12 @@ fn Judoka.walk(mut j: Judoka, s: Sense, falling: Vec3, height: f32, dt: f32) -> 
             if j.step is .Some(_) { break }
             let other = if foot == LEFT_FOOT { RIGHT_FOOT } else { LEFT_FOOT }
             let leads = if a.how == .Passes { foot == LEFT_FOOT } else { j.leads_left }
-            let (here, holds) = (flat(j.sole(s, foot)), flat(j.sole(s, other)))
-            let forward = j.dachi.forward(yaw, leads)
-            let is_first = (foot == LEFT_FOOT) == leads
-            let goal = if a.how == .Ahead { here.add(towards(yaw).scale(a.much)).add(towards(yaw + 0.5 * PI).scale(if leads { a.aside } else { -a.aside })) } else if is_first { holds.add(forward) } else { holds.sub(forward) }
-            let bears = goal.mix(holds, if is_first { 1.0 - j.dachi.weight } else { j.dachi.weight })
-            // The body falls away from the foot that holds it, so it has to begin a little towards where it goes.
-            let begins = holds.add(bears.sub(holds).scale((-takes / fall_time(height)).exp()))
+            let feet = [flat(j.sole(s, LEFT_FOOT)), flat(j.sole(s, RIGHT_FOOT))]
+            let (here, holds) = (feet[k], feet[1 - k])
+            let Planned { goal, bears, begins } = j.plan(d, i, feet, yaw, j.leads_left, d.leads_left, height, LOOKS_AHEAD)
             // Low enough, too: a leg that lands straight stops the body instead of taking it.
             let is_low = height < j.can_rise(s, holds.mix(goal, 0.3), [goal, holds]) + 0.015
-            let is_ready = falling.sub(begins).length() < j.skill.gait.ready && (is_low || d.waited > 0.5 * j.skill.gait.patience)
+            let is_ready = falling.sub(begins).length() < j.skill.gait.ready + std.num.max(j.nudges[8], 0.0f32) && (is_low || d.waited > 0.5 * j.skill.gait.patience)
             // A foot that leaves the mat by itself carries nothing any more.
             let is_up = j.sole(s, foot).y > j.sole(s, other).y + 0.015
             if !is_ready && !is_up && d.waited < j.skill.gait.patience {
@@ -123,6 +119,53 @@ fn Judoka.walk(mut j: Judoka, s: Sense, falling: Vec3, height: f32, dt: f32) -> 
     if is_done { d.leads_left = j.leads_left }
     j.doing = .Some(d)
     waits
+}
+
+/// A step on purpose: where its foot goes, where the body has to be falling to when it lands, and where when it leaves the mat.
+@derive(Copy) struct Planned { goal: Vec3, bears: Vec3, begins: Vec3 }
+
+/// How many steps someone sees after the one that they take, and the seconds between two steps that flow into each other.
+priv const LOOKS_AHEAD: u64 = 1
+priv const FLOWS: f32 = 0.15
+
+/// The step of a line of what it does. When another one follows, it lands falling to where that one begins, instead of stopping over both feet.
+/// `named` is whether the front foot of the waza is the left one.
+priv fn Judoka.plan(j: Judoka, d: Doing, i: u64, feet: [Vec3; 2], yaw: f32, was: bool, named: bool, height: f32, ahead: u64) -> Planned {
+    let aims = d.waza.aims.clone()
+    let a = aims[i]
+    let foot = if (a.part == .FrontFoot) == named { LEFT_FOOT } else { RIGHT_FOOT }
+    let k: u64 = if foot == LEFT_FOOT { 0 } else { 1 }
+    let leads = if a.how == .Passes { foot == LEFT_FOOT } else { was }
+    let (here, holds, forward) = (feet[k], feet[1 - k], j.dachi.forward(yaw, leads))
+    let is_first = (foot == LEFT_FOOT) == leads
+    let goal = if a.how == .Ahead { here.add(towards(yaw).scale(a.much)).add(towards(yaw + 0.5 * PI).scale(if leads { a.aside } else { -a.aside })) } else if is_first { holds.add(forward) } else { holds.sub(forward) }
+    let bears = goal.mix(holds, if is_first { 1.0 - j.dachi.weight } else { j.dachi.weight })
+    if ahead > 0 {
+        let next: Option<u64> = .None
+        for n in 0..aims.len() {
+            if n == i || (aims[n].part != .FrontFoot && aims[n].part != .RearFoot) || aims[n].how == .Pivots || aims[n].from <= a.from { continue }
+            if next is .None || (next is .Some(m) && aims[n].from < aims[m].from) { next = .Some(n) }
+        }
+        let (since, names, flows) = (a.from, named, next is .Some(n) && aims[n].from - a.until < FLOWS)
+        if next is .None && j.insists {
+            // It does the same again.
+            for n in 0..aims.len() { if (aims[n].part == .FrontFoot || aims[n].part == .RearFoot) && (next is .None || (next is .Some(m) && aims[n].from < aims[m].from)) { next = .Some(n) } }
+            since = -1.0
+            names = leads
+            flows = true
+        }
+        if next is .Some(n) && flows {
+            // Not through a turn: nobody falls round a corner.
+            for b in aims { if b.from > since && b.from <= aims[n].from && (b.part == .Stance || b.part == .Face) { flows = false } }
+            if flows {
+                let there = feet
+                there[k] = goal
+                bears = j.plan(d, n, there, yaw, leads, names, height, ahead - 1).begins
+            }
+        }
+    }
+    // The body falls away from the foot that holds it, so it has to begin a little towards where it goes.
+    Planned { goal, bears, begins: holds.add(bears.sub(holds).scale((-(a.until - a.from) / fall_time(height)).exp())) }
 }
 
 /// How high the center of mass can be for both legs to reach their feet, when it is over `over`.

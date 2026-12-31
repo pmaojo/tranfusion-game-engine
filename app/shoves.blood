@@ -91,7 +91,7 @@ fn tell_shove(who: u64, side: f32, force: f32) needs { std.sys.Fs, std.sys.Stdio
 priv fn toughness(f: Figure, ways: [Waza], jumps: [Waza], skill: Skill, done: f32) -> f32 needs { std.sys.Stdio } fails { bbox3d.WorldError, BadFile, std.sys.IoError } {
     let sum: f32 = 0.0
     let turn = (done * 40.0).to_u64()
-    for i in 0u64..18 {
+    for i in 0u64..16 {
         // Spread evenly, never the same in two rounds, and more from the sides, where the feet are nearest.
         let side = if i < 12 { (i.to_f32() + 7.3 * done) * SIDES.to_f32() / 12.0 } else { (if i % 2 == 0 { 3.0f32 } else { 9.0 }) + 0.6 * ((i.to_f32() * 1.7 + 9.1 * done) % 2.0) - 0.6 }
         let force = 2.6 + 0.7 * (i * 3 % 5).to_f32()
@@ -102,6 +102,12 @@ priv fn toughness(f: Figure, ways: [Waza], jumps: [Waza], skill: Skill, done: f3
         let times = 1 + (i + turn) % 2
         let p = try_paces(f, ways[i], times, skill, (turn + 3 * i) % NUDGES)?
         sum += if p.stands { 0.45 * p.seconds + 2.0 * std.num.min(p.feet_off, 0.5f32) + 0.01 * std.num.min(p.hips_off, 60.0f32) + 0.02 * std.num.min(p.face_off, 120.0f32) } else { 6.0 }
+    }
+    // With the key held down, the faster the better.
+    for i in 0..RUSHES.len() {
+        let o = try_rush(f, waza_named_already(ways, RUSHES[i]), skill, 3.0, (turn + 5 * i) % NUDGES)?
+        let part = if i == 4 { o.turned / 3.0 / 90.0 } else if i == 3 { 1.0 } else { o.went / 3.0 / 0.6 }
+        sum += if o.stands { 4.0 * std.num.max(1.0 - part, 0.0f32) } else { 6.0 }
     }
     // Three of the harder stances, others in each round.
     for i in 0u64..3 {
@@ -116,6 +122,10 @@ priv fn toughness(f: Figure, ways: [Waza], jumps: [Waza], skill: Skill, done: f3
         sum += if o.stands { 1.5 * std.num.min(o.feet_off, 0.6f32) + 2.0 * std.num.min((o.ahead - wanted).abs(), 0.8f32) + 5.0 * std.num.max(0.13 - o.clear, 0.0f32) } else { 4.0 }
     }
     sum
+}
+priv fn waza_named_already(ways: [Waza], name: str) -> Waza {
+    for i in 0..ways.len() { if ways[i].name == name { return ways[i].clone() } }
+    ways[0].clone()
 }
 priv const PRACTISED: [str; 10] = ["zenkutsu", "neko-ashi", "kiba", "heiko", "kokutsu", "sanchin", "musubi", "sochin", "heisoku", "moto"]
 

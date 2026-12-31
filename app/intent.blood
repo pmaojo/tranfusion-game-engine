@@ -200,7 +200,8 @@ priv const SETTLES: f32 = 0.45
 
 /// Begins a waza, if nothing else is going on and it has settled.
 fn Judoka.start(mut j: Judoka, w: bbox3d.World, waza: Waza) fails { bbox3d.WorldError } {
-    if j.doing is .Some(_) || j.stance is .None || j.rested < SETTLES { return }
+    if j.doing is .Some(_) || j.stance is .None || j.step is .Some(_) || (j.rested < SETTLES && !j.flows) { return }
+    j.flows = false
     let s = j.sense(w)?
     j.put_off = .None
     j.doing = .Some(Doing { waza: waza.clone(), origin: s.center[PELVIS], rear_foot: s.turn[if j.leads_left { RIGHT_FOOT } else { LEFT_FOOT }], begun: Vec.filled(waza.aims.len(), false), leads_left: j.leads_left })

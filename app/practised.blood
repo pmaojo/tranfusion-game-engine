@@ -4,12 +4,12 @@ namespace tranfusion_app
 fn practised(name: str) -> Skill { if name == "kenji" { KENJI } else { REN } }
 
 const KENJI: Skill = Skill {
-    gait: Gait { leans: 3.246229, follows: 10.000000, stoops: 0.632572, stretch: 0.971686, ready: 0.026293, patience: 0.291235, clears: 0.017362, tracks: 37.871956, swinging: 1.222932, ground: 3.024150, sharing: 0.138980, firmly: 14.171980, bones: 1.072354 }, 
-    bounce: Bounce { deep: 0.360278, steadies: 21.094890, pitches: -0.120898, strict: 39.241688, airborne: 38.945380, matters: 0.892368, leads: 0.937224, long: 0.065313, soft: 1.109932 },
-    back: 1.044315, ahead: 1.187346, height: 0.490854, pelvis: 2.080217, trunk: 1.854855, arms: 2.223445, legs: 0.510823, calm: 0.949276, tone: 0.000000, sole: 0.922856, margin: 0.037793, swing: 0.283236, clears: 0.029627, beyond: 1.398930, load: 0.454531, crouches: 1.199602, hurries: 0.216546,
+    gait: Gait { leans: 2.722308, follows: 10.000000, stoops: 0.570656, stretch: 0.972180, ready: 0.025254, patience: 0.271593, clears: 0.017381, tracks: 44.671570, swinging: 0.372614, ground: 2.605873, sharing: 0.127364, firmly: 18.971363, bones: 1.286548 }, 
+    bounce: Bounce { deep: 0.424903, steadies: 22.706587, pitches: -0.101701, strict: 44.477700, airborne: 40.000000, matters: 0.949608, leads: 0.979903, long: 0.070000, soft: 1.427442 },
+    back: 1.113026, ahead: 1.313302, height: 0.495784, pelvis: 1.994891, trunk: 1.326546, arms: 2.115460, legs: 0.559499, calm: 0.914376, tone: 0.000000, sole: 0.997433, margin: 0.034650, swing: 0.278695, clears: 0.027752, beyond: 1.172624, load: 0.521885, crouches: 1.599711, hurries: 0.180333,
 }
 const REN: Skill = Skill {
-    gait: Gait { leans: 3.215919, follows: 4.057566, stoops: 0.517942, stretch: 0.978016, ready: 0.034372, patience: 0.368945, clears: 0.021195, tracks: 33.334858, swinging: 1.767036, ground: 2.770424, sharing: 0.160317, firmly: 6.567965, bones: 0.887096 }, 
-    bounce: Bounce { deep: 0.250668, steadies: 21.969177, pitches: -0.113611, strict: 29.375488, airborne: 21.698618, matters: 0.910438, leads: 0.684253, long: 0.070000, soft: 1.025893 },
-    back: 1.055714, ahead: 1.270843, height: 0.400000, pelvis: 1.978414, trunk: 1.617904, arms: 2.875059, legs: 0.505323, calm: 1.747416, tone: 0.000000, sole: 1.000000, margin: 0.045049, swing: 0.243671, clears: 0.032196, beyond: 1.682973, load: 0.421757, crouches: 0.736450, hurries: 0.370180,
+    gait: Gait { leans: 3.103789, follows: 4.758431, stoops: 0.585219, stretch: 0.966178, ready: 0.033536, patience: 0.378442, clears: 0.023672, tracks: 31.993970, swinging: 1.403521, ground: 2.851716, sharing: 0.149939, firmly: 7.059508, bones: 0.890766 }, 
+    bounce: Bounce { deep: 0.317866, steadies: 36.008625, pitches: -0.101220, strict: 31.668348, airborne: 23.236559, matters: 0.876846, leads: 0.651254, long: 0.051332, soft: 0.874182 },
+    back: 1.101574, ahead: 1.172957, height: 0.400000, pelvis: 1.986358, trunk: 1.870981, arms: 2.790255, legs: 0.463553, calm: 1.959595, tone: 0.000000, sole: 1.000000, margin: 0.059058, swing: 0.286344, clears: 0.039015, beyond: 1.523598, load: 0.478749, crouches: 0.750422, hurries: 0.363669,
 }

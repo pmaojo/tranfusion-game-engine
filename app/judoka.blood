@@ -28,6 +28,9 @@ struct Judoka {
     doing: Option<Doing> = .None
     /// What a fall interrupted, to go on with it later.
     put_off: Option<Doing> = .None
+    /// Whether it is told to go on with the same, and whether it goes on with no pause.
+    insists: bool = false
+    flows: bool = false
     /// Seconds that it has stood without doing anything.
     rested: f32 = 0.0
     /// Where the rival is, on the ground, and whether the left foot is the nearest to it.
@@ -60,6 +63,10 @@ struct Judoka {
     shove: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     shoved: u64 = 0
     skill: Skill = Skill {}
+    /// What corrects the balance, how often it has been asked, and what it said last.
+    mind: Net = Net { shape: [0; 4], w: [] }
+    thought: u64 = 0
+    nudges: [f32; 9] = [0.0; 9]
     /// Where each segment was before the last step, and where it is.
     before: Vec<Pose>
     now: Vec<Pose>
@@ -185,7 +192,7 @@ fn Judoka.new(mut w: bbox3d.World, f: Figure) -> Judoka fails { bbox3d.WorldErro
         if solids[foot].sole is .Some(box) { soles[k] = Sole { middle: box.1.sub(vec3(0.0, box.0.y, 0.0)), half: box.0 } }
     }
     let j = Judoka {
-        skill: f.skill,
+        skill: f.skill, mind: f.mind.clone(),
         soles, stance: .None,
         muscles: Vec.filled(segments.len(), [[Muscle {}; 2]; 3]), segments: move segments, bodies: move bodies, joints: move joints, kilograms: f.kilograms,
         before: poses.clone(), now: move poses, joint_at: move joint_at, rest: [r.turn for r in rest],
@@ -318,6 +325,7 @@ fn step_once(mut w: bbox3d.World, mut people: Vec<Judoka>) fails { bbox3d.WorldE
 
 /// A sixtieth of a second of a world with these people in it.
 fn step_with(mut w: bbox3d.World, mut people: Vec<Judoka>) fails { bbox3d.WorldError } {
+    for i in 0..people.len() { people[i].think(w)? }
     for _ in 0..MUSCLE_STEPS { step_once(mut w, mut people)? }
     for i in 0..people.len() { people[i].look(w)? }
 }

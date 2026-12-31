@@ -1,0 +1,180 @@
+/// How a network gets better: proximal policy optimization. It plays for a while, and then does more of what went better than it expected.
+namespace tranfusion_app
+
+priv const WORKERS: u64 = 8
+priv const PLAYS: u64 = 2160
+priv const PASSES: u64 = 4
+priv const BATCH: u64 = 720
+/// How much what comes a step later matters, and how far it looks to tell what was better than expected.
+priv const LATER: f32 = 0.99
+priv const TRACE: f32 = 0.95
+priv const CLIP: f32 = 0.2
+/// It stops learning from the same play when it has changed this much, and learns faster or slower to change about half of it.
+priv const ENOUGH: f32 = 0.02
+
+/// Changes each number by how sure it is of where to (Adam).
+struct Learner { m: Vec<f32>, v: Vec<f32>, t: f32 = 0.0 }
+priv fn Learner.new(n: u64) -> Learner { Learner { m: Vec.filled(n, 0.0), v: Vec.filled(n, 0.0) } }
+priv fn Learner.step(mut a: Learner, mut w: Vec<f32>, g: [f32], rate: f32, most: f32) {
+    let sum: f32 = 0.0
+    for x in g { sum += x * x }
+    let k = std.num.min(1.0f32, most / (sum.sqrt() + 0.000001))
+    a.t += 1.0
+    let (c1, c2) = (1.0 - (a.t * (0.9f32).ln()).exp(), 1.0 - (a.t * (0.999f32).ln()).exp())
+    for i in 0..w.len() {
+        let x = g[i] * k
+        a.m[i] = 0.9 * a.m[i] + 0.1 * x
+        a.v[i] = 0.999 * a.v[i] + 0.001 * x * x
+        w[i] -= rate * (a.m[i] / c1) / ((a.v[i] / c2).sqrt() + 0.00000001)
+    }
+}
+
+/// What a part of what was played says that has to change.
+struct Lesson { actor: Vec<f32>, critic: Vec<f32>, wild: [f32; 9], strays: f32 }
+
+priv fn lesson(tried: [Tried], gain: [f32], worth: [f32], own: [u64], actor: Net, critic: Net, wild: [f32; 9]) -> Lesson {
+    let out = Lesson { actor: Vec.filled(actor.w.len(), 0.0), critic: Vec.filled(critic.w.len(), 0.0), wild: [0.0; 9], strays: 0.0 }
+    let ran: Vec<f32> = []
+    let slope: [f32; 9] = [0.0; 9]
+    for i in own {
+        actor.run(tried[i].x, mut ran)
+        let said: f32 = 0.0
+        for k in 0..NUDGES_OUT {
+            let z = (tried[i].did[k] - ran[ran.len() - NUDGES_OUT + k]) / wild[k].exp()
+            said -= 0.5 * z * z + wild[k]
+        }
+        let more = std.num.min(said - tried[i].said, 10.0f32)
+        let ratio = more.exp()
+        out.strays += ratio - 1.0 - more
+        let is_far = (gain[i] > 0.0 && ratio > 1.0 + CLIP) || (gain[i] < 0.0 && ratio < 1.0 - CLIP)
+        if !is_far {
+            for k in 0..NUDGES_OUT {
+                let sd = wild[k].exp()
+                let z = (tried[i].did[k] - ran[ran.len() - NUDGES_OUT + k]) / sd
+                slope[k] = -gain[i] * ratio * z / sd
+                out.wild[k] -= gain[i] * ratio * (z * z - 1.0)
+            }
+            actor.learn_from(ran, slope, mut out.actor)
+        }
+        critic.run(tried[i].x, mut ran)
+        critic.learn_from(ran, [ran[ran.len() - 1] - worth[i]], mut out.critic)
+    }
+    out
+}
+
+/// A network that acts, one that says how good things will be, and how far the first one strays.
+struct Student { actor: Net, critic: Net, wild: [f32; 9] }
+
+priv fn Student.load(path: str, mut dice: Dice) -> Student needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    if !std.sys.Fs.exists("$path.mind")? { return Student { actor: Net.new([FEELS, 96, 64, NUDGES_OUT], 0.01, mut dice), critic: Net.new([FEELS, 96, 64, 1], 0.1, mut dice), wild: [-1.6; 9] } }
+    let wild: [f32; 9] = [-1.6; 9]
+    let kept = read_words("$path.wild")?
+    let words = kept.split(" ")
+    if words.len() != NUDGES_OUT { fail BadFile { what: "$path.wild is not understood" } }
+    for i in 0..NUDGES_OUT { wild[i] = try { std.num.parse_f32(words[i])? } catch { _ => fail BadFile { what: "$path.wild is not understood" } } }
+    Student { actor: read_net(read_words("$path.mind")?)?, critic: read_critic(read_words("$path.critic")?)?, wild }
+}
+
+priv fn Student.save(s: Student, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("$path.mind", std.bytes.of_str(s.actor.write()))?
+    std.sys.Fs.write("$path.critic", std.bytes.of_str(s.critic.write()))?
+    let wild = "${s.wild[0]}"
+    for i in 1..NUDGES_OUT { wild = "$wild ${s.wild[i]}" }
+    std.sys.Fs.write("$path.wild", std.bytes.of_str(wild))?
+}
+
+/// Has a network practise for some minutes, and leaves what it learns in `path`.
+fn train(who: u64, seed: u64, minutes: u64, path: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, BadFile } {
+    let figure = fighters(FIGHTERS)?[std.num.min(who, 1)].clone()
+    let wazas = lessons_told()?
+    let dice = Dice { state: 0x9E3779B97F4A7C15 ^ (seed << 20) }
+    let s = Student.load(path, mut dice)?
+    let (acts, values, strays) = (Learner.new(s.actor.w.len()), Learner.new(s.critic.w.len()), Learner.new(NUDGES_OUT))
+    let begun = std.sys.Clock.now()
+    let rate: f32 = 0.0005
+    let round: u64 = 0
+    while (std.sys.Clock.now() - begun).to_f32() / 1000000000.0 < 60.0 * minutes.to_f32() {
+        round += 1
+        let seeds: Vec<u64> = []
+        for i in 0..WORKERS { seeds.push(seed * 1000003 + round * WORKERS + i) }
+        let played = std.tasks.par_map(seeds, { (own: u64) -> Practice => try { practise_for(figure, wazas, s.actor, s.critic, s.wild, own, PLAYS)? } catch { bbox3d.WorldError.InvalidInput | bbox3d.WorldError.TooManyShapes | bbox3d.WorldError.StaleId | bbox3d.WorldError.NotStatic | bbox3d.WorldError.WrongJointType => Practice { tried: [], falls: 0, good: 0.0, speed: 0.0, turn: 0.0, walks: 0, turns: 0 } } })
+
+        // How much better than expected each thing went, from the last one back.
+        let (tried, gain, worth): (Vec<Tried>, Vec<f32>, Vec<f32>) = ([], [], [])
+        let (falls, good, speed, turn, walks, turns): (u64, f32, f32, f32, u64, u64) = (0, 0.0, 0.0, 0.0, 0, 0)
+        for p in move played {
+            let n = p.tried.len()
+            let own: Vec<f32> = Vec.filled(n, 0.0)
+            let (carried, next): (f32, f32) = (0.0, 0.0)
+            for back in 0..n {
+                let i = n - 1 - back
+                if p.tried[i].ends {
+                    carried = 0.0
+                    next = p.tried[i].next
+                }
+                let off = p.tried[i].good + LATER * next - p.tried[i].hoped
+                carried = off + LATER * TRACE * carried
+                own[i] = carried
+                next = p.tried[i].hoped
+            }
+            for i in 0..n {
+                gain.push(own[i])
+                worth.push(own[i] + p.tried[i].hoped)
+            }
+            falls += p.falls
+            good += p.good
+            speed += p.speed
+            turn += p.turn
+            walks += p.walks
+            turns += p.turns
+            for t in move p.tried { tried.push(move t) }
+        }
+        let n = tried.len()
+        if n < BATCH { continue }
+        let (mean, spread): (f32, f32) = (0.0, 0.0)
+        for x in gain { mean += x / n.to_f32() }
+        for x in gain { spread += (x - mean) * (x - mean) / n.to_f32() }
+        for i in 0..n { gain[i] = (gain[i] - mean) / (spread.sqrt() + 0.000001) }
+
+        let order: Vec<u64> = []
+        for i in 0..n { order.push(i) }
+        let (changed, passes): (f32, u64) = (0.0, 0)
+        for _ in 0..PASSES {
+            for i in 0..n {
+                let k = i + (dice.even() * (n - i).to_f32()).to_u64() % (n - i)
+                let a = order[i]
+                order[i] = order[k]
+                order[k] = a
+            }
+            changed = 0.0
+            let from: u64 = 0
+            while from + BATCH <= n {
+                let shares: Vec<(u64, u64)> = []
+                for i in 0..WORKERS { shares.push((from + i * BATCH / WORKERS, from + (i + 1) * BATCH / WORKERS)) }
+                let lessons = std.tasks.par_map(shares, { (own: (u64, u64)) -> Lesson => lesson(tried, gain, worth, order[own.0..own.1], s.actor, s.critic, s.wild) })
+                let (a, c, d): (Vec<f32>, Vec<f32>, Vec<f32>) = (Vec.filled(s.actor.w.len(), 0.0), Vec.filled(s.critic.w.len(), 0.0), Vec.filled(NUDGES_OUT, 0.0))
+                for l in lessons {
+                    for i in 0..a.len() { a[i] += l.actor[i] / BATCH.to_f32() }
+                    for i in 0..c.len() { c[i] += l.critic[i] / BATCH.to_f32() }
+                    for i in 0..NUDGES_OUT { d[i] += l.wild[i] / BATCH.to_f32() }
+                    changed += l.strays / n.to_f32()
+                }
+                acts.step(mut s.actor.w, a, rate, 0.5)
+                values.step(mut s.critic.w, c, 0.001, 1.0)
+                let wild: Vec<f32> = []
+                for x in s.wild { wild.push(x) }
+                strays.step(mut wild, d, 0.0003, 0.5)
+                for i in 0..NUDGES_OUT { s.wild[i] = std.num.clamp(wild[i], -2.5f32, -0.3f32) }
+                from += BATCH
+            }
+            passes += 1
+            if changed > ENOUGH { break }
+        }
+        if changed > ENOUGH { rate = std.num.max(rate / 1.5, 0.0001f32) }
+        if changed < 0.4 * ENOUGH { rate = std.num.min(rate * 1.2, 0.002f32) }
+        let time = n.to_f32() / 30.0
+        say("$round: ${(std.sys.Clock.now() - begun).to_f32() / 1000000000.0} s, good ${good / time}, falls each minute ${falls.to_f32() / time * 60.0}, walks at ${speed / std.num.max(walks, 1).to_f32()} m/s, turns at ${turn / std.num.max(turns, 1).to_f32()} degrees/s, changed $changed in $passes, rate $rate, strays ${s.wild[0].exp()}")?
+        if round % 5 == 0 { s.save(path)? }
+    }
+    s.save(path)?
+}

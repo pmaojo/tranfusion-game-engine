@@ -68,18 +68,50 @@ hagan falta. Cuando recupera el equilibrio vuelve solo a la guardia y sigue con 
 
 `./target/tranfusion-app measure` mide cuánto aguantan: 20 segundos en guardia, y el mayor empujón en el pecho, de 0,2 s, que resisten hacia cada
 lado. `./target/tranfusion-app learn 1 12` busca mejores números para el controlador probando, sin ventana, desde la semilla 1 y en 12 rondas. Es
-una búsqueda al azar que se queda con lo que mejor aguanta, sin red neuronal.
+una búsqueda al azar que se queda con lo que mejor aguanta. Cada uno tiene los suyos ([practised.blood](practised.blood)), y encima Kenji lleva una red.
 
 | Empujón que aguanta | Atrás | Adelante | Izquierda | Derecha |
 |---|---|---|---|---|
-| Kenji, 81 kg | 440 N | 380 N | 280 N | 220 N |
-| Ren, 63 kg | 260 N | 260 N | 240 N | 220 N |
+| Kenji, 81 kg, con red | 640 N | 720 N | 420 N | 320 N |
+| Ren, 63 kg, sin red | 260 N | 180 N | 240 N | 180 N |
 
 Se para en la primera caída, y cerca de esos límites el resultado cambia con muy poco. Las pruebas exigen 1,5 N por kilo hacia cualquier lado.
 
-`./target/tranfusion-app shoves` los empuja desde doce lados con cinco fuerzas, de 2 a 6 N por kilo, 120 empujones en total. Aguantan 83:
-los 24 de 2 N por kilo, los 24 de 3, 18 de 4, 13 de 5 y 4 de 6.
-`shove 0 3 4` cuenta paso a paso cómo encaja Kenji uno de 4 N por kilo desde el lado 3, y `harden 1 6` practica a la vez empujones, movimientos y posturas.
+`./target/tranfusion-app shoves` los empuja desde doce lados con cinco fuerzas, de 2 a 6 N por kilo, 120 empujones en total. Kenji aguanta 55
+de 60, y Ren 39: los dos, los 24 de 2 N por kilo, 23 de 3, 21 de 4, 16 de 5 y 10 de 6.
+`shove 0 3 4` cuenta paso a paso cómo encaja Kenji uno de 4 N por kilo desde el lado 3, y `harden 0 1 6` hace que Kenji
+(0) o Ren (1) practique a la vez empujones, movimientos, posturas y saltos, desde la semilla 1 y en 6 rondas.
+
+## La red neuronal
+
+Kenji lleva una red pequeña ([mind.blood](mind.blood)) que corrige el equilibrio 30 veces por segundo. Siente 65 cosas de su cuerpo y pide nueve: dónde
+apretar y dónde pisar, hacia delante y de lado, cuánto agacharse, cuánto inclinarse hacia cada lado, cuánto apresurar el paso y cuánto atreverse a levantar el pie.
+Solo pide, y con topes: lo que mueve el cuerpo siguen siendo los músculos. Con todos los pesos a cero no cambia nada, y sin
+`assets/minds/<nombre>.mind` el luchador funciona sin red. Al descansar deja de corregir la altura.
+
+Aprende por refuerzo, con PPO ([training.blood](training.blood)), también en Blood y en 8 hilos de la CPU. En el entrenamiento
+([gym.blood](gym.blood)) se le mandan movimientos, saltos y posturas al azar y se le empuja de vez en cuando. Se premia ir deprisa, terminar bien puesto y
+seguir erguido, y cuestan las caídas, los pasos para no caerse, esperar y corregir a tirones.
+
+```sh
+./target/tranfusion-app train 0 1 30 target/minds/kenji
+```
+
+Eso entrena a Kenji (0) o a Ren (1) 30 minutos desde la semilla 1. Sigue con lo que haya en `target/minds/kenji.mind`, `.critic` y `.wild`, y lo deja ahí:
+para usarlo hay que copiar el `.mind` a `assets/minds`. La de Kenji ha entrenado unos 67 minutos. Con las mismas pruebas y los mismos números debajo:
+
+| Kenji | Sin red | Con red |
+|---|---|---|
+| Movimientos de uno en uno que acaba en pie | 62 de 64 | 64 de 64 |
+| De dos en dos | 57 de 64 | 63 de 64 |
+| Empujones que aguanta | 47 de 60 | 55 de 60 |
+| Posturas en su sitio | 15 de 16 | 16 de 16 |
+| Saltos que caen de pie | 12 de 16 | 13 de 16 |
+| Tsugi-ashi sin parar | 0,38 m/s, 8 de 8 en pie | 0,64 m/s, 7 de 8 |
+| Ayumi-ashi sin parar | 0,58 m/s, 3 de 8 | 0,71 m/s, 7 de 8 |
+| Tenkan sin parar | 62° por segundo, 6 de 8 | 90° por segundo, 8 de 8 |
+
+`./target/tranfusion-app rush` mide lo de sin parar: la tecla apretada cuatro segundos, tras ocho empujones suaves.
 
 ## Los desplazamientos
 
@@ -105,15 +137,16 @@ desde distintos lados. Una sola prueba engaña, porque el resultado cambia con m
 | Ayumi-ashi | 8 | 8 | 8 | 8 |
 | Irimi | 8 | 8 | 8 | 8 |
 | Tenkai | 8 | 8 | 8 | 8 |
-| Tenkan | 8 | 8 | 8 | 8 |
+| Tenkan | 8 | 8 | 8 | 6 |
 | Irimi-tenkan | 8 | 7 | 8 | 8 |
-| Kaiten | 8 | 5 | 8 | 7 |
+| Kaiten | 8 | 8 | 8 | 7 |
 
-De una en una, 126 de las 128 acaban además en guardia, con los pies en su sitio y mirando a donde toca. De dos en dos falla más Kenji: en ayumi-ashi
-solo 4 de 8. Un paso dura alrededor de 1 segundo, tenkai 2, y las vueltas en tenkan siguen lentas: de 4 a 6.
+De una en una, 127 de las 128 acaban además en guardia, con los pies en su sitio y mirando a donde toca. Un paso dura entre 0,6 y 1 segundo, tenkai
+algo menos de 2, tenkan alrededor de 2, y las otras dos vueltas siguen lentas: unos 4. Con la tecla apretada, cada paso se planea para caer ya hacia el
+siguiente. `pace 0 tenkan 2 3` cuenta paso a paso cómo hace Kenji dos seguidos tras el tercer empujón.
 
-`./target/tranfusion-app stances` mide las 16 posturas: entrar, sostenerla dos segundos y volver a la guardia. De las 32, 30 quedan a 10 cm o menos
-de donde se piden, con el peso a un 5 % y la altura a un 3 %. Las otras dos son de Kenji: se cae al volver de heiko, y en neko-ashi pierde el sitio.
+`./target/tranfusion-app stances` mide las 16 posturas: entrar, sostenerla dos segundos y volver a la guardia. Las 32 quedan a 10 cm o menos
+de donde se piden, con el peso a un 5 % y la altura a un 3 %.
 `./target/tranfusion-app stroll 1 7` practica los números del paso desde la semilla 1, en 7 rondas.
 
 ## Los saltos
@@ -125,8 +158,8 @@ de donde se piden, con el peso a un 5 % y la altura a un 3 %. Las otras dos son 
 
 Dice cuánto sube el centro del cuerpo y cuánto avanza. Todo sale de las piernas ([leap.blood](leap.blood)): se agacha, empuja procurando no
 despegar girando, porque en el aire ya no tiene remedio, lleva los pies a donde podrán frenar y amortigua con las rodillas. `./target/tranfusion-app jumps`
-los mide tras ocho empujones suaves, y `bounce 1 8` los practica. Suben los pies de 10 a 18 cm y caen de pie 30 de 32 veces.
-Hacia delante se quedan cortos: avanzan de 18 a 27 cm de los 40 que se piden.
+los mide tras ocho empujones suaves. Caen de pie 29 de 32 veces y suben los pies de 10 a 18 cm. Los tres fallos son de Kenji hacia delante. De los
+40 cm que se piden avanzan 45 y 39.
 
 El tsuki no se ha vuelto a practicar desde que cambió el equilibrio, y se queda corto: el puño de Kenji llega a 3,0 m/s y el de Ren a 5,2, y
 los karatecas medidos pasan de 7.

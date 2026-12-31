@@ -1,0 +1,169 @@
+/// Where the networks practise: someone alone on the mat is told to go here and there, is pushed now and then, and is told how well it goes.
+namespace tranfusion_app
+
+/// One decision: what it felt, what it did, how likely that was, how good it expected things to be, and how good they were.
+struct Tried { x: Vec<f32>, did: [f32; 9], said: f32, hoped: f32, good: f32, ends: bool, next: f32 }
+
+/// What a while of practice left.
+struct Practice { tried: Vec<Tried>, falls: u64, good: f32, speed: f32, turn: f32, walks: u64, turns: u64 }
+
+/// What it can be told, and how often out of a hundred.
+const TOLD: [str; 10] = ["tsugi-ashi", "tsugi-ashi-back", "ayumi-ashi", "tenkan", "tenkai", "irimi", "irimi-tenkan", "kaiten", "jump", "jump-ahead"]
+priv const OFTEN: [u64; 10] = [14, 24, 40, 52, 58, 64, 73, 79, 84, 88]
+/// All that it is told: those, every stance, and to come back to guard.
+fn lessons_told() -> Vec<Waza> needs { std.sys.Fs } fails { BadFile } {
+    let out: Vec<Waza> = []
+    for name in TOLD { out.push(waza_named(name)?) }
+    for name in STANCES { out.push(into_stance(name)?) }
+    out.push(into_stance("guard")?)
+    out
+}
+/// Decisions of each go, of a thirtieth of a second.
+priv const GO: u64 = 270
+/// The fall costs as much as some seconds of doing it well.
+priv const FALL: f32 = 8.0
+/// Meters per second and degrees per second that are as good as it gets.
+priv const FAST: f32 = 1.2
+priv const FAST_TURN: f32 = 150.0
+
+fn Dice.even(mut d: Dice) -> f32 {
+    d.state = d.state ^ (d.state << 13)
+    d.state = d.state ^ (d.state >> 7)
+    d.state = d.state ^ (d.state << 17)
+    (d.state >> 40).to_f32() / 16777216.0
+}
+
+/// How good the last thirtieth of a second was, for each second.
+priv fn goodness(j: Judoka, s: Sense, told: str, did: [f32; 9], before: [f32; 9], calm: f32) -> f32 {
+    let (ahead, v) = (towards(j.facing), flat(s.velocity))
+    let good: f32 = 0.0
+    if told == "tsugi-ashi" || told == "ayumi-ashi" || told == "irimi" { good += 6.0 * std.num.clamp(v.dot(ahead) / FAST, -0.5f32, 1.0f32) }
+    if told == "tsugi-ashi-back" { good += 6.0 * std.num.clamp(-v.dot(ahead) / FAST, -0.5f32, 1.0f32) }
+    if told == "tenkan" || told == "tenkai" || told == "irimi-tenkan" || told == "kaiten" {
+        let way = if j.changing is .Some(c) { if c.yaw[1] > c.yaw[0] { 1.0f32 } else { -1.0 } } else { 0.0 }
+        good += 6.0 * std.num.clamp(way * s.spin[PELVIS].y * 180.0 / PI / FAST_TURN, -0.5f32, 1.0f32)
+    }
+    // Whoever has something to do had better do it soon, and not wait for a better moment.
+    if told != "" { good -= 1.0 }
+    if j.doing.clone() is .Some(d) && d.waited > 0.4 { good -= 3.0 }
+    // Upright, and as high as it wants to be.
+    if j.stance.clone() is .Some(stance) {
+        let off = stance.pelvis.apply(UP).sub(s.turn[PELVIS].apply(UP))
+        good -= 3.0 * off.dot(off)
+    }
+    let chest = s.turn[CHEST].apply(UP)
+    good -= 1.5 * std.num.max(0.95 - chest.y, 0.0f32) * 4.0
+    if told == "" && calm > 1.0 {
+        let off = j.off_stance(s)
+        let low = std.num.min(j.sole(s, LEFT_FOOT).y, j.sole(s, RIGHT_FOOT).y)
+        let high = if j.stance.clone() is .Some(x) { (s.center[PELVIS].y - low - x.height).abs() } else { 0.0 }
+        good += 2.0 - 2.0 * std.num.min(v.length(), 0.5f32) - 4.0 * std.num.min((off[0] * off[0] + off[1] * off[1]).sqrt(), 0.3f32) - 6.0 * std.num.min(off[2].abs(), 0.2f32) - 12.0 * std.num.min(high, 0.1f32)
+    }
+    // A step to stop a fall is better than the fall, but it had better not be needed.
+    if j.step is .Some(x) && x.going is .Some(g) && g.catches { good -= 1.0 }
+    for i in 0..NUDGES_OUT {
+        good -= 0.04 * did[i] * did[i]
+        good -= 0.06 * (did[i] - before[i]) * (did[i] - before[i])
+    }
+    good
+}
+
+/// Plays until there are `many` decisions. `wild` is the logarithm of how far it strays from what it thinks best.
+fn practise_for(figure: Figure, wazas: [Waza], actor: Net, critic: Net, wild: [f32; 9], seed: u64, many: u64) -> Practice fails { bbox3d.WorldError } {
+    let dice = Dice { state: 0x9E3779B97F4A7C15 ^ (seed * 7919 + 1) }
+    for _ in 0..8 { let _ = dice.even() }
+    let p = Practice { tried: [], falls: 0, good: 0.0, speed: 0.0, turn: 0.0, walks: 0, turns: 0 }
+    let (ran, valued): (Vec<f32>, Vec<f32>) = ([], [])
+    while p.tried.len() < many {
+        let s = Simulation.new(tatami(), .None)?
+        s.release([figure.clone()])?
+        s.people[0].mind = Net { shape: [0; 4], w: [] }
+        let head = s.people[0].now[HEAD].at.y
+        let (told, until, calm): (str, f32, f32) = ("", 0.3 + 0.7 * dice.even(), 0.0)
+        // When it is told only once, until when.
+        let lets_go: f32 = 1000.0
+        let last: [f32; 9] = [0.0; 9]
+        for n in 0..GO {
+            let now = n.to_f32() / 30.0
+            if now >= lets_go {
+                s.order(0, .None)
+                if s.people[0].doing is .None && s.people[0].put_off is .None && s.people[0].step is .None {
+                    told = ""
+                    calm = 0.0
+                    lets_go = 1000.0
+                    until = now + 0.3 + 1.7 * dice.even()
+                }
+            }
+            if now >= until {
+                lets_go = 1000.0
+                // After something, sometimes a rest, and sometimes something else at once.
+                if told != "" && dice.even() < 0.5 {
+                    told = ""
+                    calm = 0.0
+                    s.order(0, .None)
+                    until = now + 0.5 + 1.5 * dice.even()
+                } else {
+                    let roll = (dice.even() * 100.0).to_u64()
+                    let which = wazas.len() - 1
+                    if s.people[0].is_kamae || dice.even() < 0.5 {
+                        which = TOLD.len() + (dice.even() * STANCES.len().to_f32()).to_u64() % STANCES.len()
+                        for i in 0..TOLD.len() { if roll < OFTEN[i] {
+                            which = i
+                            break
+                        } }
+                    }
+                    told = wazas[which].name.clone()
+                    s.order(0, .Some(wazas[which].clone()))
+                    until = now + 1.0 + 3.0 * dice.even()
+                    if which >= 8 || dice.even() < 0.4 {
+                        lets_go = now + 0.2
+                        until = 1000.0
+                    }
+                }
+            }
+            if dice.even() < 0.008 {
+                let force = 0.5 + 2.5 * dice.even()
+                s.people[0].push(towards(2.0 * PI * dice.even()).scale(force * figure.kilograms))
+                calm = 0.0
+            }
+            let x = s.people[0].feels(s.world, s.people[0].sense(s.world)?)?
+            actor.run(x, mut ran)
+            critic.run(x, mut valued)
+            let (did, said): ([f32; 9], f32) = ([0.0; 9], 0.0)
+            for i in 0..NUDGES_OUT {
+                let z = dice.next()
+                did[i] = ran[ran.len() - NUDGES_OUT + i] + wild[i].exp() * z
+                said -= 0.5 * z * z + wild[i]
+            }
+            s.people[0].nudges = corrections(did[..])
+            for _ in 0u64..2 { s.step(.{})? }
+            calm += 1.0 / 30.0
+            let after = s.people[0].sense(s.world)?
+            let has_fallen = s.people[0].now[HEAD].at.y < 0.72 * head
+            let bounded = did
+            for i in 0..NUDGES_OUT { bounded[i] = std.num.clamp(did[i], -1.5f32, 1.5f32) }
+            let good = goodness(s.people[0], after, told, bounded, last, calm) / 30.0 - (if has_fallen { FALL } else { 0.0 })
+            last = bounded
+            p.good += good
+            if told == "tsugi-ashi" || told == "ayumi-ashi" {
+                p.speed += flat(after.velocity).dot(towards(s.people[0].facing))
+                p.walks += 1
+            }
+            if told == "tenkan" {
+                p.turn += after.spin[PELVIS].y.abs() * 180.0 / PI
+                p.turns += 1
+            }
+            let is_last = has_fallen || n + 1 == GO || p.tried.len() + 1 >= many
+            let next: f32 = 0.0
+            if is_last && !has_fallen {
+                critic.run(s.people[0].feels(s.world, after)?, mut valued)
+                next = valued[valued.len() - 1]
+                critic.run(x, mut valued)
+            }
+            p.tried.push(Tried { x: move x, did, said, hoped: valued[valued.len() - 1], good, ends: is_last, next })
+            if has_fallen { p.falls += 1 }
+            if is_last { break }
+        }
+    }
+    p
+}

@@ -1,0 +1,241 @@
+/// A small neural network that feels the body and corrects, thirty times each second, what the balance asks for.
+///
+/// It never moves anything by itself: it only shifts where the feet press, where they step, how low the body goes, how it leans and how soon it
+/// steps. Without it, or when it says nothing, everything stays as it was.
+namespace tranfusion_app
+
+/// How many layers of numbers it has, with what comes in and what goes out.
+const LAYERS: u64 = 4
+
+/// Weights and then what is added, for each layer after the first.
+struct Net { shape: [u64; 4], w: Vec<f32> }
+
+fn weights(shape: [u64; 4]) -> u64 {
+    let n: u64 = 0
+    for l in 1..LAYERS { n += shape[l] * (shape[l - 1] + 1) }
+    n
+}
+
+fn Net.is_empty(n: Net) -> bool { n.w.len() == 0 }
+
+/// One that says almost nothing yet.
+fn Net.new(shape: [u64; 4], last: f32, mut dice: Dice) -> Net {
+    let w: Vec<f32> = []
+    for l in 1..LAYERS {
+        let spread = (if l == LAYERS - 1 { last } else { 1.0 }) / shape[l - 1].to_f32().sqrt()
+        for _ in 0..shape[l] * shape[l - 1] { w.push(spread * dice.next()) }
+        for _ in 0..shape[l] { w.push(0.0) }
+    }
+    Net { shape, w }
+}
+
+/// All the layers one after the other: what goes out is at the end.
+fn Net.run(n: Net, x: [f32], mut out: Vec<f32>) {
+    out.clear()
+    for v in x { out.push(v) }
+    let (from, at): (u64, u64) = (0, 0)
+    for l in 1..LAYERS {
+        let (many, few) = (n.shape[l - 1], n.shape[l])
+        let adds = at + many * few
+        for i in 0..few {
+            let (sum, row) = (n.w[adds + i], at + i * many)
+            for k in 0..many { sum += n.w[row + k] * out[from + k] }
+            out.push(if l == LAYERS - 1 { sum } else { sum.tanh() })
+        }
+        at = adds + few
+        from += many
+    }
+}
+
+/// Adds to `g` how much each weight changes something that changes with what goes out as `slope` says. `ran` is what `run` left.
+fn Net.learn_from(n: Net, ran: [f32], slope: [f32], mut g: Vec<f32>) {
+    let back: Vec<f32> = []
+    for v in slope { back.push(v) }
+    let (at, to) = (n.w.len(), ran.len())
+    for step in 1..LAYERS {
+        let l = LAYERS - step
+        let (many, few) = (n.shape[l - 1], n.shape[l])
+        at -= few * (many + 1)
+        let from = to - few - many
+        let before: Vec<f32> = Vec.filled(many, 0.0)
+        for i in 0..few {
+            let (b, row) = (back[i], at + i * many)
+            g[at + many * few + i] += b
+            for k in 0..many {
+                g[row + k] += b * ran[from + k]
+                before[k] += b * n.w[row + k]
+            }
+        }
+        for k in 0..many { before[k] *= 1.0 - ran[from + k] * ran[from + k] }
+        back = move before
+        to -= few
+    }
+}
+
+const NUDGES_OUT: u64 = 9
+/// How far each correction goes: where it presses ahead and to the left, where a foot steps ahead and to the left, and how high it is, in meters;
+/// how it leans ahead and to the left, in radians; how much faster it steps, and from how much further it dares to lift a foot, in meters.
+priv const FARTHEST: [f32; 9] = [0.08, 0.06, 0.25, 0.12, 0.06, 0.25, 0.15, 0.7, 0.15]
+
+/// The corrections, from what comes out of the network.
+fn corrections(out: [f32]) -> [f32; 9] {
+    let c: [f32; 9] = [0.0; 9]
+    for i in 0..NUDGES_OUT { c[i] = std.num.clamp(out[i], -1.0f32, 1.0f32) * FARTHEST[i] }
+    c
+}
+
+/// The moves that it tells apart. Anything else is one more.
+priv const KNOWN: [str; 7] = ["tsugi-ashi", "tsugi-ashi-back", "ayumi-ashi", "tenkan", "tenkai", "irimi", "guard"]
+const FEELS: u64 = 65
+
+/// What it feels, seen from where it looks, each thing about as large as one.
+fn Judoka.feels(j: Judoka, w: bbox3d.World, s: Sense) -> Vec<f32> fails { bbox3d.WorldError } {
+    let out: Vec<f32> = []
+    let (ahead, left) = (towards(j.facing), towards(j.facing + 0.5 * PI))
+    let (com, l, r) = (s.center[PELVIS], j.sole(s, LEFT_FOOT), j.sole(s, RIGHT_FOOT))
+    let floor = std.num.min(l.y, r.y)
+    let height = std.num.max(com.y - floor, 0.3f32)
+    let falls = flat(com).add(flat(s.velocity).scale(fall_time(height)))
+    for (v, k) in [(com.sub(l.mix(r, 0.5)), 5.0f32), (falls.sub(l), 3.0), (falls.sub(r), 3.0), (l.sub(r), 2.0), (s.velocity, 2.0), (ours(w.body_linear_velocity(j.bodies[LEFT_FOOT])?), 0.7), (ours(w.body_linear_velocity(j.bodies[RIGHT_FOOT])?), 0.7)] {
+        out.push(v.dot(ahead) * k)
+        out.push(v.dot(left) * k)
+    }
+    out.push((l.y - floor) * 15.0)
+    out.push((r.y - floor) * 15.0)
+    out.push((height - (if j.stance.clone() is .Some(x) { x.height } else { height })) * 8.0)
+    out.push(s.velocity.y * 2.0)
+    for i in [PELVIS, CHEST] {
+        let up = s.turn[i].apply(UP)
+        for v in [up.dot(ahead) * 3.0, up.dot(left) * 3.0, s.spin[i].dot(ahead) * 0.3, s.spin[i].dot(left) * 0.3, s.spin[i].y * 0.3] { out.push(v) }
+    }
+    out.push(near(yaw_of(s.turn[PELVIS]) - j.facing, 0.0))
+    out.push(if j.changing is .Some(c) { c.yaw[1] - c.yaw[0] } else { 0.0 })
+    out.push(if j.changing is .Some(c) { c.time / c.takes } else { 0.0 })
+    out.push(if j.leads_left { 1.0 } else { -1.0 })
+    // The step.
+    let (in_air, goal, phase, catches) = if j.step is .Some(x) {
+        if x.going is .Some(g) { (if x.foot == LEFT_FOOT { 1.0f32 } else { -1.0 }, g.goal.sub(flat(j.sole(s, x.foot))), x.time / g.takes, if g.catches { 1.0f32 } else { 0.0 }) } else { (0.0f32, vec3(0.0, 0.0, 0.0), 0.0f32, 0.0f32) }
+    } else { (0.0f32, vec3(0.0, 0.0, 0.0), 0.0f32, 0.0f32) }
+    for v in [if in_air > 0.0 { 1.0f32 } else { 0.0 }, if in_air < 0.0 { 1.0f32 } else { 0.0 }, goal.dot(ahead) * 3.0, goal.dot(left) * 3.0, phase, catches] { out.push(v) }
+    let leans = if j.leans is .Some(p) { p.sub(falls) } else { vec3(0.0, 0.0, 0.0) }
+    out.push(leans.dot(ahead) * 5.0)
+    out.push(leans.dot(left) * 5.0)
+    // What it is doing.
+    let name = ""
+    let (time, waited): (f32, f32) = (0.0, 0.0)
+    if j.doing.clone() is .Some(d) {
+        name = d.waza.name.clone()
+        time = d.time
+        waited = d.waited
+    }
+    let is_known = false
+    for i in 0..KNOWN.len() {
+        out.push(if KNOWN[i] == name { 1.0 } else { 0.0 })
+        if KNOWN[i] == name { is_known = true }
+    }
+    out.push(if name != "" && !is_known { 1.0 } else { 0.0 })
+    out.push(if j.insists { 1.0 } else { 0.0 })
+    out.push(time)
+    out.push(waited * 3.0)
+    out.push(if j.put_off is .Some(_) { 1.0 } else { 0.0 })
+    out.push(if j.leap is .Some(_) { 1.0 } else { 0.0 })
+    for i in 0..NUDGES_OUT { out.push(j.nudges[i] / FARTHEST[i]) }
+    for v in j.off_stance(s) { out.push(v * 5.0) }
+    // Nothing that breaks the scale: a fall is a fall.
+    for i in 0..out.len() { out[i] = std.num.clamp(out[i], -4.0f32, 4.0f32) }
+    out
+}
+
+/// How far from its stance it is: the front foot ahead and to the left, in meters, and how much more of the weight than wanted is over it.
+fn Judoka.off_stance(j: Judoka, s: Sense) -> [f32; 3] {
+    let (l, r) = (flat(j.sole(s, LEFT_FOOT)), flat(j.sole(s, RIGHT_FOOT)))
+    let (forward, rear) = if j.leads_left { (l.sub(r), r) } else { (r.sub(l), l) }
+    let off = forward.sub(j.dachi.forward(j.facing, j.leads_left))
+    let front = flat(s.center[PELVIS]).sub(rear).dot(forward) / std.num.max(forward.dot(forward), 0.01f32)
+    [off.dot(towards(j.facing)), off.dot(towards(j.facing + 0.5 * PI)), std.num.clamp(front - j.dachi.weight, -1.0f32, 1.0f32)]
+}
+
+/// Corrects itself with what it has learnt, every second time that it is asked.
+fn Judoka.think(mut j: Judoka, w: bbox3d.World) fails { bbox3d.WorldError } {
+    if j.mind.is_empty() { return }
+    j.thought += 1
+    if j.thought % 2 == 0 { return }
+    let ran: Vec<f32> = []
+    let x = j.feels(w, j.sense(w)?)?
+    j.mind.run(x, mut ran)
+    j.nudges = corrections(ran[ran.len() - NUDGES_OUT..ran.len()])
+}
+
+/// Written as text: its shape, and then every weight.
+fn Net.write(n: Net) -> str {
+    let out = "${n.shape[0]} ${n.shape[1]} ${n.shape[2]} ${n.shape[3]}"
+    for x in n.w { out.push("\n$x") }
+    out
+}
+
+fn read_net(text: str) -> Net fails { BadFile } { read_shaped(text, NUDGES_OUT)? }
+fn read_critic(text: str) -> Net fails { BadFile } { read_shaped(text, 1)? }
+priv fn read_shaped(text: str, out: u64) -> Net fails { BadFile } {
+    let bad = BadFile { what: "a mind that is not understood" }
+    let (shape, w, line): ([u64; 4], Vec<f32>, u64) = ([0; 4], [], 0)
+    for l in text.lines() {
+        if line == 0 {
+            let words = l.split(" ")
+            if words.len() != LAYERS { fail bad }
+            for i in 0..LAYERS { shape[i] = try { std.num.parse_u64(words[i])? } catch { _ => fail bad } }
+        } else if l != "" { w.push(try { std.num.parse_f32(l)? } catch { _ => fail bad }) }
+        line += 1
+    }
+    if w.len() != weights(shape) || shape[0] != FEELS || shape[3] != out { fail bad }
+    Net { shape, w }
+}
+
+/// The text of a file, or that it is not text.
+fn read_words(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let bytes = std.sys.Fs.read(path)?
+    try { std.text.from_utf8(bytes)? } catch { _ => fail BadFile { what: "$path is not text" } }
+}
+
+test "a network knows which way each of its weights changes what it says" {
+    let dice = Dice { state: 0x9E3779B97F4A7C15 }
+    let n = Net.new([5, 7, 6, 3], 1.0, mut dice)
+    let (x, slope): ([f32; 5], [f32; 3]) = ([0.3, -0.8, 1.1, 0.2, -0.4], [0.7, -1.3, 0.4])
+    let ran: Vec<f32> = []
+    n.run(x, mut ran)
+    let g: Vec<f32> = Vec.filled(n.w.len(), 0.0)
+    n.learn_from(ran, slope, mut g)
+    for i in 0..n.w.len() {
+        let kept = n.w[i]
+        let ends: [f32; 2] = [0.0; 2]
+        for (k, by) in [(0u64, 0.01f32), (1u64, -0.01f32)] {
+            n.w[i] = kept + by
+            n.run(x, mut ran)
+            for o in 0u64..3 { ends[k] += slope[o] * ran[ran.len() - 3 + o] }
+        }
+        n.w[i] = kept
+        assert ((ends[0] - ends[1]) / 0.02 - g[i]).abs() < 0.002
+    }
+}
+
+test "a network that says nothing changes nothing, and one that is written is read the same" {
+    provide { std.sys.Host } {
+        let figure = fighters(FIGHTERS)?[0].clone()
+        let dice = Dice { state: 0x9E3779B97F4A7C15 }
+        let n = Net.new([FEELS, 8, 8, NUDGES_OUT], 1.0, mut dice)
+        let same = read_net(n.write())?
+        assert same.w.len() == n.w.len()
+        for i in 0..n.w.len() { assert (same.w[i] - n.w[i]).abs() < 0.000001 }
+        for i in 0..n.w.len() { n.w[i] = 0.0 }
+        let ends: Vec<Vec3> = []
+        for mind in [Net { shape: [0; 4], w: [] }, n] {
+            let s = Simulation.new(tatami(), .None)?
+            let f = figure.clone()
+            f.mind = mind.clone()
+            s.release([f])?
+            s.order(0, .Some(waza_named("tsugi-ashi")?))
+            for _ in 0u64..90 { s.step(.{})? }
+            ends.push(s.people[0].now[HEAD].at)
+        }
+        assert ends[0].sub(ends[1]).length() == 0.0
+    }
+}
