@@ -1,0 +1,7 @@
+Package {
+    name: "tranfusion"
+    src: "."
+    entry: "tranfusion.main"
+    deps: [Dep { name: "bbox3d", caps: [.Scheduler] }]
+    caps: [.Env, .Scheduler, .Stdio]
+}

@@ -1,3 +1,7 @@
+## [Tranfusion Engine 0.1 · Editor 3D](editor/README.md)
+
+Este fork incluye un editor de escenas con simulación nativa de bbox3d. Consulta la [guía de arranque](editor/README.md).
+
 <p align="center">
   <img src="assets/cover.svg" width="830" alt="bbox3d: boxes in a pile, with blood">
 </p>

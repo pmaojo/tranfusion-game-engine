@@ -1,0 +1,51 @@
+namespace tranfusion
+
+/// Each body is x y z width height depth dynamic sphere impulse_frame ix iy iz. Emit position and quaternion per step.
+priv fn simulate(a: Vec<f32>) needs { std.sys.Stdio } fails { bbox3d.WorldError, std.sys.IoError } {
+    let world = bbox3d.World.new(bbox3d.WorldDef {})?
+    let bodies: Vec<bbox3d.BodyId> = []
+    for i in 0..(a.len() / 12) {
+        let n = i * 12
+        let body = world.create_body(bbox3d.BodyDef {
+            position: bbox3d.Pos.new(a[n], a[n+1], a[n+2]),
+            body_type: if a[n+6] == 1.0 { .Dynamic } else { .Static },
+        })?
+        let shape = bbox3d.ShapeDef { density: 1.0 }
+        if a[n+7] == 1.0 {
+            let _ = world.create_sphere(body, shape, bbox3d.Sphere { radius: a[n+3]*0.5 })?
+        } else {
+            let hull = bbox3d.Hull.from_box(a[n+3]*0.5, a[n+4]*0.5, a[n+5]*0.5)
+            let _ = world.create_hull(body, shape, hull)?
+        }
+        bodies.push(body)
+    }
+    for frame in 0..360 {
+        for i in 0..bodies.len() {
+            let n = i * 12
+            if a[n+6] == 1.0 && a[n+8] == frame.to_f32() {
+                let point = world.body_position(bodies[i])?
+                let impulse = bbox3d.Vec3.new(a[n+9], a[n+10], a[n+11])
+                world.apply_linear_impulse(bodies[i], impulse, point, true)?
+            }
+        }
+        world.step(1.0 / 60.0, 4)?
+        let line = ""
+        for id in bodies {
+            let p = world.body_position(id)?
+            let q = world.body_rotation(id)?
+            line.push("${p.x} ${p.y} ${p.z} ${q.v.x} ${q.v.y} ${q.v.z} ${q.s}\n")
+        }
+        std.sys.Stdio.write_out(line)?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 0 || args.len() % 12 != 0 { return 2 }
+    let a: Vec<f32> = []
+    for arg in args {
+        let value = std.num.parse_f32(arg) catch { _ => { std.sys.Stdio.eprintln("Invalid number"); return 2 } }
+        a.push(value)
+    }
+    try { simulate(a)?; 0 } catch { _ => { std.sys.Stdio.eprintln("Simulation failed"); 1 } }
+}

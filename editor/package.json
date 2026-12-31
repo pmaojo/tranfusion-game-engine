@@ -1,0 +1,1 @@
+{"private":true,"type":"module","dependencies":{"lucide":"^0.468.0","three":"^0.180.0"},"scripts":{"start":"node server.js","build":"sh build.sh","test":"node --test test.js"}}

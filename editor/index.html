@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tranfusion · Editor 3D</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">{"imports":{"three":"/three.js"}}</script>
+<script src="/icons.js"></script>
+<header>
+ <strong><svg width="29" height="29" viewBox="0 0 32 32"><path fill="currentColor" d="M1 4h30l-4 7H5zm7 10h16l-4 7h-3l-5 9V21z"/></svg>Tranfusion <small>0.1</small></strong>
+ <div class="row"><button id="play"><i data-lucide="play"></i>Play</button><button id="stop" title="Detener" disabled><i data-lucide="square"></i></button></div>
+ <div class="row end"><button id="load"><i data-lucide="folder-open"></i>Abrir</button><button id="save"><i data-lucide="download"></i>Guardar</button></div>
+ <input hidden id="file" type="file" accept=".json">
+</header>
+<aside>
+ <h2>Jerarquía <small id="count"></small></h2>
+ <div class="root"><i data-lucide="chevron-down"></i><i data-lucide="layers"></i>Laboratorio</div>
+ <div id="tree"></div>
+ <button id="import"><i data-lucide="file-box"></i>Importar GLB</button><input id="model" type="file" accept=".glb" hidden>
+ <div class="row add"><button id="box"><i data-lucide="box"></i>Caja</button><button id="ball"><i data-lucide="circle-plus"></i>Esfera</button></div>
+</aside>
+<main>
+ <div class="bar"><i data-lucide="box"></i>Escena 3D <button id="logic"><i data-lucide="workflow"></i>Grafo</button><span></span><button id="capture" title="Exportar fotograma PNG"><i data-lucide="camera"></i></button><button id="grid" class="active" title="Cuadrícula"><i data-lucide="grid-3x3"></i></button><button id="home" title="Restablecer vista"><i data-lucide="scan"></i></button></div>
+ <section id="graph" hidden></section>
+ <div id="view">
+  <div class="tools"><button id="pick" title="Seleccionar"><i data-lucide="mouse-pointer-2"></i></button><button id="move" class="active" title="Mover"><i data-lucide="move"></i></button></div>
+  <div class="badge">PERSPECTIVA</div>
+  <div id="hint">Arrastra para orbitar · Rueda para acercar</div>
+ </div>
+ <div class="timeline"><button id="prev" title="Fotograma anterior" disabled><i data-lucide="step-back"></i></button><button id="next" title="Fotograma siguiente" disabled><i data-lucide="step-forward"></i></button><output id="time">0.00</output><input type="range" min="0" max="360" value="0" disabled id="seek" aria-label="Fotograma">6.00 s</div>
+</main>
+<aside id="right">
+ <h2>Inspector <i data-lucide="sliders-horizontal"></i></h2>
+ <fieldset id="fields">
+ <div class="row"><i data-lucide="component"></i><input id="name" aria-label="Nombre" maxlength="40"></div>
+ <h3><i data-lucide="move-3d"></i>Transformación</h3>
+ <div id="axes"></div>
+ <h3><i data-lucide="palette"></i>Material</h3>
+ <label>Color <input type="color" id="color"></label>
+ <h3><i data-lucide="orbit"></i>Física</h3>
+ <label>Cuerpo<select id="type"><option value="1">Dinámico</option><option value="0">Estático</option></select></label>
+ <h3><i data-lucide="sun"></i>Iluminación global</h3>
+ <label>Sol<input type="range" min="0" max="6" step=".1" value="2.4" id="sun"></label>
+ <label>Ambiente<input type="range" min="0" max="4" step=".05" value="1.75" id="ambient"></label>
+ <div class="row actions"><button id="copy"><i data-lucide="copy"></i>Duplicar</button><button id="delete" title="Eliminar"><i data-lucide="trash-2"></i></button></div>
+ </fieldset>
+</aside>
+<footer><b></b><span id="status">Edición</span><span class="end">bbox3d &nbsp; / &nbsp; 60 Hz</span></footer>
+<script type="module" src="/app.js"></script>
+</html>
