@@ -21,11 +21,24 @@ struct Simulation {
     priv now: Vec<Pose>
     /// Seconds that no step has covered yet.
     priv left: f32 = 0.0
+    /// Those that only their muscles hold.
+    people: Vec<Judoka> = []
+}
+
+/// The figures become bodies that weigh, from how they stand.
+fn Simulation.release(mut s: Simulation, figures: [Figure]) fails { bbox3d.WorldError } {
+    if !s.people.is_empty() { return }
+    for f in figures { s.people.push(Judoka.new(mut s.world, f)?) }
+}
+
+/// Puts the figures where their bodies are now.
+fn Simulation.show(s: Simulation, mut figures: [Figure]) {
+    for i in 0..s.people.len() { s.people[i].show(mut figures[i], s.left / STEP) }
 }
 
 /// `hero` is the thing that the wishes move.
 fn Simulation.new(move things: Vec<Thing>, hero: Option<u64>) -> Simulation fails { bbox3d.WorldError } {
-    let world = bbox3d.World.new(bbox3d.WorldDef {})?
+    let world = bbox3d.World.new(bbox3d.WorldDef { gravity: .{ y: -9.81 } })?
     let bodies: Vec<bbox3d.BodyId> = []
     let poses: Vec<Pose> = []
     for t in things {
@@ -50,7 +63,7 @@ priv fn Simulation.stands(s: Simulation, hero: bbox3d.BodyId) -> bool fails { bb
 
 fn Simulation.step(mut s: Simulation, wish: Wish) fails { bbox3d.WorldError } {
     if s.hero is .Some(i) { s.push(s.bodies[i], wish)? }
-    s.world.step(STEP, 4)?
+    if s.people.is_empty() { s.world.step(STEP, 4)? } else { step_with(mut s.world, mut s.people)? }
     s.before = std.mem.replace(mut s.now, [])
     for body in s.bodies {
         let p = s.world.body_position(body)?

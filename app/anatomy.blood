@@ -1,0 +1,119 @@
+/// What a person is made of: segments, how the joint of each one turns, and how strong and fast its muscles are.
+namespace tranfusion_app
+
+/// A pair of opposed muscle groups. The first one pulls towards the name of the axis.
+@derive(Copy) struct Axis {
+    /// In the frame of the parent, as the model rests: x to its left, y up, z to its front.
+    along: Vec3
+    /// To each side of the middle, in radians.
+    half: f32
+    /// N·m for each kilogram of the body, of each group.
+    strength: [f32; 2]
+}
+
+@derive(Copy) enum Socket { Hinge, Ball }
+
+struct Segment {
+    bone: str
+    parent: Option<u64>
+    /// Part of the mass of the body.
+    share: f32
+    socket: Socket
+    /// How the segment is turned in its parent in the middle of its range.
+    middle: Turn
+    /// One for a hinge and three for a ball.
+    axes: Vec<Axis>
+    /// Radians per second that its muscles can reach alone.
+    fastest: f32
+    endurance: Endurance
+}
+
+const PELVIS: u64 = 0
+const ABDOMEN: u64 = 1
+const CHEST: u64 = 2
+const HEAD: u64 = 3
+
+priv fn rad(degrees: f32) -> f32 { degrees * PI / 180.0 }
+priv const X: Vec3 = Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+priv const Z: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+
+/// From the least and the most of its range, in degrees.
+priv fn axis(along: Vec3, least: f32, most: f32, strength: [f32; 2]) -> Axis { Axis { along, half: rad((most - least) * 0.5), strength } }
+
+/// The three axes of a limb that hangs from a ball joint, as they are in the middle of its range: bending forward, opening to its side, and
+/// turning about itself. They have to be square to each other.
+priv fn limb_axes(limb: Vec3, side: f32, halves: [f32; 3], bend: [f32; 2], open: [f32; 2], roll: [f32; 2]) -> Vec<Axis> {
+    let forward = X.scale(-1.0).sub(limb.scale(-limb.x)).normalize()
+    let out = forward.cross(limb).scale(side)
+    let outwards = if out.dot(Z) * side < 0.0 { out.scale(-1.0) } else { out }
+    [
+        Axis { along: forward, half: rad(halves[0]), strength: bend },
+        Axis { along: outwards, half: rad(halves[1]), strength: open },
+        Axis { along: limb.scale(side), half: rad(halves[2]), strength: roll },
+    ]
+}
+
+/// Shares of the mass from Winter. Ranges, and the strength of hips, knees, ankles, trunk and shoulders, from the measures that Budopath
+/// gathered (`biomech.json`: strong fighters). The other strengths and all the speeds are proposals, to be tuned with what they give.
+fn anatomy() -> Vec<Segment> {
+    let trunk = Endurance { tires: 0.00755, recovers: 0.00075 }
+    let out: Vec<Segment> = [
+        Segment { bone: "pelvis", parent: .None, share: 0.142, socket: .Ball, middle: Turn {}, axes: [], fastest: 1.0, endurance: .{} },
+        Segment {
+            bone: "spine_01", parent: .Some(PELVIS), share: 0.139, socket: .Ball, middle: Turn.about(X, rad(10.0)), fastest: 10.0, endurance: trunk,
+            axes: [axis(X, -15.0, 35.0, [3.59, 7.8]), axis(UP, -15.0, 15.0, [2.0, 2.0]), axis(Z, -18.0, 18.0, [3.0, 3.0])],
+        },
+        Segment {
+            bone: "spine_02", parent: .Some(ABDOMEN), share: 0.216, socket: .Ball, middle: Turn.about(X, rad(10.0)), fastest: 10.0, endurance: trunk,
+            axes: [axis(X, -15.0, 35.0, [3.0, 6.0]), axis(UP, -25.0, 25.0, [2.0, 2.0]), axis(Z, -18.0, 18.0, [2.5, 2.5])],
+        },
+        Segment {
+            bone: "neck_01", parent: .Some(CHEST), share: 0.081, socket: .Ball, middle: Turn {}, fastest: 15.0, endurance: trunk,
+            axes: [axis(X, -45.0, 45.0, [0.4, 0.6]), axis(UP, -65.0, 65.0, [0.25, 0.25]), axis(Z, -35.0, 35.0, [0.4, 0.4])],
+        },
+    ]
+    for side in [1.0f32, -1.0] {
+        let s = if side > 0.0 { "l" } else { "r" }
+        let first = out.len()
+        // The model rests with its arms open. They hang a quarter turn from there.
+        let arm = Turn.about(X, rad(-60.0)).mul(Turn.about(Z, side * rad(37.5))).mul(Turn.about(Z, -side * PI * 0.5))
+        out.push(Segment {
+            bone: "upperarm_$s", parent: .Some(CHEST), share: 0.028, socket: .Ball, middle: arm, fastest: 26.0, endurance: .{ tires: 0.0182, recovers: 0.00168 },
+            axes: limb_axes(arm.apply(X.scale(side)), side, [120.0, 82.5, 90.0], [1.5, 1.5], [1.2, 1.5], [0.6, 0.8]),
+        })
+        out.push(Segment {
+            bone: "lowerarm_$s", parent: .Some(first), share: 0.016, socket: .Hinge, middle: Turn.about(UP, -side * rad(75.0)), fastest: 40.0, endurance: .{ tires: 0.00912, recovers: 0.00094 },
+            axes: [axis(UP.scale(-side), 0.0, 150.0, [1.1, 0.8])],
+        })
+        out.push(Segment {
+            bone: "hand_$s", parent: .Some(first + 1), share: 0.006, socket: .Ball, middle: Turn.about(Z, -side * rad(5.0)), fastest: 35.0, endurance: .{ tires: 0.0098, recovers: 0.00064 },
+            axes: [axis(Z.scale(-side), -70.0, 80.0, [0.2, 0.12]), axis(UP.scale(-side), -35.0, 35.0, [0.15, 0.15]), axis(X, -90.0, 90.0, [0.12, 0.12])],
+        })
+        let thigh = Turn.about(X, rad(-47.5)).mul(Turn.about(Z, side * rad(20.0)))
+        out.push(Segment {
+            bone: "thigh_$s", parent: .Some(PELVIS), share: 0.100, socket: .Ball, middle: thigh, fastest: 15.0, endurance: .{},
+            axes: limb_axes(thigh.apply(UP.scale(-1.0)), side, [77.5, 50.0, 45.0], [2.8, 4.45], [2.2, 2.2], [1.0, 1.0]),
+        })
+        out.push(Segment {
+            bone: "calf_$s", parent: .Some(first + 3), share: 0.0465, socket: .Hinge, middle: Turn.about(X, rad(72.5)), fastest: 26.0, endurance: .{ tires: 0.015, recovers: 0.00149 },
+            axes: [axis(X, 0.0, 145.0, [2.01, 4.17])],
+        })
+        out.push(Segment {
+            bone: "foot_$s", parent: .Some(first + 4), share: 0.0145, socket: .Ball, middle: Turn.about(X, rad(7.5)), fastest: 15.0, endurance: .{ tires: 0.00589, recovers: 0.00058 },
+            axes: [axis(X.scale(-1.0), -45.0, 30.0, [0.74, 2.39]), axis(Z.scale(-side), -25.0, 25.0, [0.4, 0.4]), axis(UP.scale(side), -30.0, 30.0, [0.3, 0.3])],
+        })
+    }
+    out
+}
+
+test "the segments weigh a whole body, and their axes are square" {
+    let total: f32 = 0.0
+    for s in anatomy() {
+        total += s.share
+        for i in 0..s.axes.len() {
+            assert (s.axes[i].along.length() - 1.0).abs() < 0.0001
+            for j in 0..i { assert s.axes[i].along.dot(s.axes[j].along).abs() < 0.0001 }
+        }
+    }
+    assert (total - 1.0).abs() < 0.0001
+}

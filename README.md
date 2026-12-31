@@ -10,14 +10,18 @@ sigue siendo la jugable hasta que esta la iguale.
 
 - [x] **1. Ventana nativa:** la escena con física en vivo, sombras, cámara y teclado.
 - [x] **2. Dos luchadores:** carga de GLB, esqueletos y posturas de Kenji y Ren sobre el tatami.
-- [ ] **3. Una técnica completa:** un golpe con su parada, comparado hueso a hueso con Godot.
-- [ ] **4. Combate jugable:** reglas, rival, proyecciones y caídas.
+- [ ] **3. Cuerpos simulados,** sin fuerzas invisibles ni posturas impuestas:
+  - [x] **Cuerpo:** masas, límites articulares y músculos opuestos que tardan en activarse y se cansan.
+  - [ ] **En pie:** aguanta en guardia solo con los pies, resiste empujones y da un paso si hace falta.
+  - [ ] **Tsuki:** escrito como intención, con la fuerza desde el suelo.
+  - [ ] **Parada:** el rival ve el golpe, reacciona con retraso humano y lo desvía por contacto.
+- [ ] **4. Combate jugable:** agarres del judogi que se tensan y resbalan, derribos y caídas, reglas y rival.
 - [ ] **5. Grafos y editor nativos:** personajes que se mueven, saltan y reaccionan a colisiones sin escribir código, y el grafo de movimientos de Budopath.
 - [ ] **6. El resto del juego:** dojo, aprendizaje, menús y sonido.
 
-**Animación.** Las técnicas salen de las palabras del DSL y del grafo, sin clips grabados, y son lo más físicas posible: músculos, equilibrio y
-contactos sobre bbox3d. La base portada se compara con Godot. Lo que pase a ser físico se mide por su resultado: apoyos, contactos, límites
-articulares y caída.
+**Animación.** No hay clips. Un DSL de intención dice qué quiere hacer el luchador (con qué, a dónde, en cuánto tiempo y qué conserva), un grafo
+elige la intención siguiente según lo que ocurra, un controlador la convierte en activación de los músculos, y bbox3d resuelve apoyos y contactos.
+Godot es la referencia del resultado, no de cada hueso: alcance, velocidad, tiempos y apoyos.
 
 ## bbox3d
 

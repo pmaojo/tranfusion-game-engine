@@ -1,0 +1,244 @@
+/// A body that only its own muscles, the mat and what touches it can move.
+namespace tranfusion_app
+
+/// Muscles are worked out this many times in a step.
+const MUSCLE_STEPS: u64 = 4
+priv const TICK: f32 = 0.004166667
+/// How stiff a ball joint is past the end of its range, in cycles per second.
+priv const LIGAMENT_HERTZ: f32 = 100.0
+/// And how stiff it is against coming apart. With the 60 of any joint, a fall opens some by 2 cm.
+priv const SOCKET_HERTZ: f32 = 240.0
+
+struct Judoka {
+    segments: Vec<Segment>
+    bodies: Vec<bbox3d.BodyId>
+    joints: Vec<Option<bbox3d.JointId>>
+    /// Of the first and of the second group of each axis, for each segment.
+    muscles: Vec<[[Muscle; 2]; 3]>
+    kilograms: f32
+    /// Where each segment was before the last step, and where it is.
+    before: Vec<Pose>
+    now: Vec<Pose>
+    /// Of all that follows each joint, as the model rests.
+    priv inertia: Vec<f32>
+    priv joint_at: Vec<Vec3>
+    /// How each joint of the model is turned at rest.
+    priv rest: Vec<Turn>
+}
+
+priv fn b3(v: Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
+priv fn b3_turn(q: Turn) -> bbox3d.Quat { bbox3d.Quat.new(q.x, q.y, q.z, q.w) }
+priv fn ours(v: bbox3d.Vec3) -> Vec3 { vec3(v.x, v.y, v.z) }
+
+/// The segment's own frame is that of the model at rest, from its joint.
+priv struct Solid { capsules: Vec<bbox3d.Capsule>, sole: Option<(Vec3, Vec3)> }
+
+priv struct Rest { places: Map<str, Vec3> }
+priv fn Rest.from(r: Rest, joint: Vec3, bone: str) -> Vec3 { (r.places.lookup(bone) ?? joint).sub(joint) }
+
+priv fn from_to(a: Vec3, b: Vec3, radius: f32) -> Vec<bbox3d.Capsule> { [bbox3d.Capsule { center1: b3(a), center2: b3(b), radius }] }
+priv fn across(c: Vec3, half: f32, radius: f32) -> Vec<bbox3d.Capsule> { from_to(c.sub(vec3(half, 0.0, 0.0)), c.add(vec3(half, 0.0, 0.0)), radius) }
+
+priv fn solid(bone: str, rest: Rest, joint: Vec3) -> Solid {
+    let s = if bone.ends_with("_r") { "r" } else { "l" }
+    let none = vec3(0.0, 0.0, 0.0)
+    if bone == "pelvis" { return Solid { capsules: across(vec3(0.0, rest.from(joint, "thigh_l").y, 0.0), 0.07, 0.105), sole: .None } }
+    if bone == "spine_01" { return Solid { capsules: across(rest.from(joint, "spine_02").scale(0.5), 0.06, 0.10), sole: .None } }
+    if bone == "spine_02" {
+        let chest = across(rest.from(joint, "spine_03"), 0.07, 0.11)
+        for c in across(rest.from(joint, "neck_01").add(vec3(0.0, -0.08, 0.03)), 0.10, 0.09) { chest.push(c) }
+        return Solid { capsules: move chest, sole: .None }
+    }
+    if bone == "neck_01" { return Solid { capsules: from_to(rest.from(joint, "Head").add(vec3(0.0, 0.05, 0.02)), rest.from(joint, "Head").add(vec3(0.0, 0.11, 0.01)), 0.09), sole: .None } }
+    if bone.starts_with("upperarm") { return Solid { capsules: from_to(none, rest.from(joint, "lowerarm_$s"), 0.046), sole: .None } }
+    if bone.starts_with("lowerarm") { return Solid { capsules: from_to(none, rest.from(joint, "hand_$s"), 0.037), sole: .None } }
+    if bone.starts_with("hand") { return Solid { capsules: from_to(none, rest.from(joint, "middle_01_$s"), 0.032), sole: .None } }
+    if bone.starts_with("thigh") { return Solid { capsules: from_to(none, rest.from(joint, "calf_$s"), 0.075), sole: .None } }
+    if bone.starts_with("calf") { return Solid { capsules: from_to(none, rest.from(joint, "foot_$s"), 0.050), sole: .None } }
+    let (heel, toes) = (-0.06f32, rest.from(joint, "ball_$s").z + 0.075)
+    Solid { capsules: [], sole: .Some((vec3(0.048, 0.035, (toes - heel) * 0.5), vec3(0.0, 0.035 - joint.y, (toes + heel) * 0.5))) }
+}
+
+/// How a segment is turned in its parent, on each axis from the middle of its range, in radians.
+fn Segment.spread(s: Segment, turn: Turn) -> [f32; 3] {
+    let v = turn.mul(s.middle.inverse()).vector()
+    let out: [f32; 3] = [0.0; 3]
+    for i in 0..s.axes.len() { out[i] = v.dot(s.axes[i].along) }
+    out
+}
+
+/// The nearest turn that the joint reaches.
+priv fn Segment.within(s: Segment, turn: Turn) -> Turn {
+    let from_middle = s.spread(turn)
+    let v = vec3(0.0, 0.0, 0.0)
+    for i in 0..s.axes.len() { v = v.add(s.axes[i].along.scale(std.num.clamp(from_middle[i], -s.axes[i].half, s.axes[i].half))) }
+    Turn.from_vector(v).mul(s.middle)
+}
+
+/// The body of a figure, as it stands. What the joints do not reach is brought in, and the lowest sole is put on the mat.
+fn Judoka.new(mut w: bbox3d.World, f: Figure) -> Judoka fails { bbox3d.WorldError } {
+    let segments = anatomy()
+    let (rest, stands) = (f.model.at_rest(), f.joints())
+    let places: Map<str, Vec3> = Map.new()
+    for i in 0..rest.len() { let _ = places.insert(f.model.joints[i].name.clone(), rest[i].at) }
+
+    let joint_at: Vec<Vec3> = []
+    let poses: Vec<Pose> = []
+    for s in segments {
+        let .Some(bone) = f.model.joint(s.bone) else { fail .InvalidInput }
+        joint_at.push(rest[bone].at)
+        let turn = stands[bone].turn.mul(rest[bone].turn.inverse())
+        poses.push(if s.parent is .Some(p) {
+            let up = poses[p]
+            Pose { at: up.at.add(up.turn.apply(rest[bone].at.sub(joint_at[p]))), turn: up.turn.mul(s.within(up.turn.inverse().mul(turn))) }
+        } else { Pose { at: stands[bone].at, turn } })
+    }
+    let body_at_rest = Rest { places: move places }
+    let solids: Vec<Solid> = []
+    for i in 0..segments.len() { solids.push(solid(segments[i].bone, body_at_rest, joint_at[i])) }
+    let lowest: f32 = 1000.0
+    for i in 0..segments.len() {
+        if solids[i].sole is .Some(box) {
+            for x in [-1.0f32, 1.0] { for z in [-1.0f32, 1.0] {
+                let corner = box.1.add(vec3(x * box.0.x, -box.0.y, z * box.0.z))
+                lowest = std.num.min(lowest, poses[i].at.add(poses[i].turn.apply(corner)).y)
+            } }
+        }
+    }
+    for i in 0..poses.len() { poses[i].at.y -= lowest }
+
+    let bodies: Vec<bbox3d.BodyId> = []
+    let joints: Vec<Option<bbox3d.JointId>> = []
+    for i in 0..segments.len() {
+        let (s, p) = (segments[i].clone(), poses[i])
+        let body = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: bbox3d.Pos.new(p.at.x, p.at.y, p.at.z), rotation: b3_turn(p.turn), enable_sleep: false, name: s.bone.clone() })?
+        let def = bbox3d.ShapeDef { density: 1000.0, material: .{ friction: if s.bone.starts_with("foot") { 0.9 } else { 0.6 } } }
+        for c in solids[i].capsules { let _ = w.create_capsule(body, def, c)? }
+        if solids[i].sole is .Some(box) { let _ = w.create_hull(body, def, bbox3d.Hull.from_offset_box(box.0.x, box.0.y, box.0.z, b3(box.1)))? }
+        // The shapes say how the mass is spread, and the share how much there is.
+        let mass = w.body_mass_data(body)?
+        let k = s.share * f.kilograms / mass.mass
+        w.set_mass_data(body, bbox3d.MassData { mass: mass.mass * k, center: mass.center, inertia: .{ cx: mass.inertia.cx.scale(k), cy: mass.inertia.cy.scale(k), cz: mass.inertia.cz.scale(k) } })?
+        bodies.push(body)
+        if s.parent is .Some(up) {
+            let frame = match s.socket { .Hinge => bbox3d.Quat.between_unit_vectors(.{ z: 1.0 }, b3(s.axes[0].along)), .Ball => bbox3d.Quat {} }
+            let base = bbox3d.JointDef {
+                constraint_hertz: SOCKET_HERTZ, body_a: bodies[up], body_b: body, local_frame_a: .{ p: b3(joint_at[i].sub(joint_at[up])), q: frame }, local_frame_b: .{ q: frame },
+            }
+            joints.push(.Some(match s.socket {
+                .Hinge => w.create_revolute_joint(bbox3d.RevoluteJointDef { base, enable_limit: true, lower_angle: 0.0, upper_angle: 2.0 * s.axes[0].half })?,
+                .Ball => w.create_spherical_joint(bbox3d.SphericalJointDef { base, hertz: LIGAMENT_HERTZ, damping_ratio: 1.0 })?,
+            }))
+        } else { joints.push(.None) }
+    }
+    // These bend into each other in any person.
+    for (a, b) in [(PELVIS, CHEST), (ABDOMEN, 7u64), (ABDOMEN, 13u64)] { let _ = w.create_filter_joint(.{ base: .{ body_a: bodies[a], body_b: bodies[b] } })? }
+
+    let j = Judoka {
+        muscles: Vec.filled(segments.len(), [[Muscle {}; 2]; 3]), segments: move segments, bodies: move bodies, joints: move joints, kilograms: f.kilograms,
+        before: poses.clone(), now: move poses, inertia: [], joint_at: move joint_at, rest: [r.turn for r in rest],
+    }
+    j.inertia = j.hanging(w)?
+    j
+}
+
+/// Roughly, what turns with each joint: the segment and all that hangs from it.
+priv fn Judoka.hanging(j: Judoka, w: bbox3d.World) -> Vec<f32> fails { bbox3d.WorldError } {
+    let out = Vec.filled(j.segments.len(), 0.0f32)
+    for i in 0..j.segments.len() {
+        let mass = w.body_mass_data(j.bodies[i])?
+        let own = std.num.min(mass.inertia.cx.x, std.num.min(mass.inertia.cy.y, mass.inertia.cz.z))
+        let center = j.joint_at[i].add(ours(mass.center))
+        let up = Option.Some(i)
+        while up is .Some(k) {
+            let r = center.sub(j.joint_at[k]).length()
+            out[k] += own + mass.mass * r * r
+            up = j.segments[k].parent
+        }
+    }
+    out
+}
+
+/// How a segment is turned in its parent now.
+fn Judoka.bend(j: Judoka, w: bbox3d.World, i: u64, parent: u64) -> (Turn, Turn) fails { bbox3d.WorldError } {
+    let (a, b) = (w.body_rotation(j.bodies[parent])?, w.body_rotation(j.bodies[i])?)
+    let up = Turn { x: a.v.x, y: a.v.y, z: a.v.z, w: a.s }
+    (up, up.inverse().mul(Turn { x: b.v.x, y: b.v.y, z: b.v.z, w: b.s }))
+}
+
+/// The muscles pull, each segment against its parent, for the `dt` seconds that come. Nothing else is pushed.
+fn Judoka.pull(mut j: Judoka, mut w: bbox3d.World, dt: f32) fails { bbox3d.WorldError } {
+    for i in 0..j.segments.len() {
+        let s = j.segments[i].clone()
+        let .Some(parent) = s.parent else { continue }
+        let (up, bend) = j.bend(w, i, parent)?
+        let angles = s.spread(bend)
+        let spin = up.inverse().apply(ours(w.body_angular_velocity(j.bodies[i])?).sub(ours(w.body_angular_velocity(j.bodies[parent])?)))
+        let torque = vec3(0.0, 0.0, 0.0)
+        let is_past = false
+        for k in 0..s.axes.len() {
+            let axis = s.axes[k]
+            let (x, rate) = (angles[k] / axis.half, spin.dot(axis.along))
+            if x.abs() > 1.0 { is_past = true }
+            // What tissue itself slows down.
+            let strongest = std.num.max(axis.strength[0], axis.strength[1]) * j.kilograms
+            let (still, drag) = (0.0f32, -0.1 * strongest / s.fastest * rate)
+            for g in 0u64..2 {
+                let way = if g == 0 { 1.0f32 } else { -1.0f32 }
+                j.muscles[i][k][g].step(dt, s.endurance)
+                let most = j.muscles[i][k][g].effort() * axis.strength[g] * j.kilograms * by_length(x)
+                still += way * most
+                drag += way * most * (by_speed(way * rate / s.fastest) - 1.0)
+            }
+            // What speed takes away can stop the joint within the step, but not throw it back.
+            let stops = j.inertia[i] * rate.abs() / dt
+            if drag.abs() > 0.0 { drag *= stops / (stops + drag.abs()) }
+            torque = torque.add(axis.along.scale(still + drag))
+        }
+        let t = up.apply(torque)
+        w.apply_torque(j.bodies[i], b3(t), true)?
+        w.apply_torque(j.bodies[parent], b3(t.scale(-1.0)), true)?
+        if s.socket is .Ball && j.joints[i] is .Some(id) {
+            // Past the end of its range the ligaments hold it.
+            w.enable_spherical_spring(id, is_past)?
+            if is_past { w.set_spherical_target_rotation(id, b3_turn(s.within(bend)))? }
+        }
+    }
+}
+
+fn Judoka.look(mut j: Judoka, w: bbox3d.World) fails { bbox3d.WorldError } {
+    j.before = std.mem.replace(mut j.now, [])
+    for body in j.bodies {
+        let (p, q) = (w.body_position(body)?, w.body_rotation(body)?)
+        j.now.push(Pose { at: vec3(p.x, p.y, p.z), turn: Turn { x: q.v.x, y: q.v.y, z: q.v.z, w: q.s } })
+    }
+}
+
+/// A sixtieth of a second of a world with these people in it.
+fn step_with(mut w: bbox3d.World, mut people: Vec<Judoka>) fails { bbox3d.WorldError } {
+    for _ in 0..MUSCLE_STEPS {
+        for i in 0..people.len() { people[i].pull(mut w, TICK)? }
+        w.step(TICK, 4)?
+    }
+    for i in 0..people.len() { people[i].look(w)? }
+}
+
+/// Puts the skeleton of the figure where the body is, `t` of the way from the step before to the last one.
+fn Judoka.show(j: Judoka, mut f: Figure, t: f32) {
+    let out = f.local.clone()
+    for n in 0..f.model.order.len() {
+        let i = f.model.order[n]
+        let joint = f.model.joints[i].clone()
+        let up = if joint.parent is .Some(p) { out[p] } else { f.place }
+        if j.segments.find_index({ s => s.bone == joint.name }) is .Some(k) {
+            let turn = j.before[k].turn.mix(j.now[k].turn, t).mul(j.rest[i])
+            let at = if k == PELVIS { j.before[k].at.mix(j.now[k].at, t) } else { up.at.add(up.turn.apply(joint.rest.at)) }
+            out[i] = Pose { at, turn }
+            f.local[i] = Pose { at: up.turn.inverse().apply(at.sub(up.at)), turn: up.turn.inverse().mul(turn) }
+        } else {
+            // The body has these as one with what they hang from. Fingers stay as they were.
+            for name in ["root", "spine_03", "Head", "clavicle_l", "clavicle_r", "ball_l", "ball_r"] { if joint.name == name { f.local[i] = joint.rest } }
+            out[i] = up.then(f.local[i])
+        }
+    }
+}

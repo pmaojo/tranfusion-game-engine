@@ -1,0 +1,55 @@
+/// What a group of muscles can do: it takes a moment to begin, pulls less when it is too long, too short or fast, and tires.
+namespace tranfusion_app
+
+/// Seconds that it takes to begin, and to let go.
+priv const RISE: f32 = 0.015
+priv const LET_GO: f32 = 0.05
+
+/// How fast it tires at full effort and how fast it recovers, each second: the model of Xia and Frey-Law, whose numbers change with the joint.
+@derive(Copy) struct Endurance { tires: f32 = 0.0097, recovers: f32 = 0.00091 }
+
+/// `asked` is what the nerves want, and `active` what there is. `tired` is the part that cannot pull now. All go from 0 to 1.
+@derive(Copy) struct Muscle { asked: f32 = 0.0, active: f32 = 0.0, tired: f32 = 0.0 }
+
+fn Muscle.step(mut m: Muscle, dt: f32, e: Endurance) {
+    let want = std.num.clamp(m.asked, 0.0f32, 1.0f32)
+    m.active += (want - m.active) * (1.0 - (-dt / (if want > m.active { RISE } else { LET_GO })).exp())
+    m.tired = std.num.clamp(m.tired + dt * (e.tires * m.effort() - e.recovers * m.tired), 0.0f32, 1.0f32)
+}
+
+/// The part of its strength that it uses.
+fn Muscle.effort(m: Muscle) -> f32 { std.num.min(m.active, 1.0 - m.tired) }
+
+/// What is left of its strength when the joint is this far from the middle of its range, which ends at -1 and 1.
+fn by_length(x: f32) -> f32 { std.num.max(1.0 - 0.5 * x * x, 0.2f32) }
+
+/// The same when it shortens at this part of its fastest. Below 0 something stretches it, and it holds more than it can lift. As Hill found.
+fn by_speed(v: f32) -> f32 { if v >= 1.0 { 0.0 } else if v >= 0.0 { (1.0 - v) / (1.0 + 4.0 * v) } else { 1.0 - 0.4 * v / (0.1 - v) } }
+
+test "a muscle takes a moment to begin and another to let go" {
+    let m = Muscle { asked: 1.0 }
+    m.step(0.005, .{})
+    assert m.active > 0.2 && m.active < 0.4
+    for _ in 0..20 { m.step(0.005, .{}) }
+    assert m.active > 0.99
+    m.asked = 0.0
+    m.step(0.02, .{})
+    assert m.active > 0.5
+}
+
+test "a muscle at full effort tires, and recovers when it rests" {
+    let m = Muscle { asked: 1.0 }
+    for _ in 0..6000 { m.step(0.01, .{}) }
+    let after_a_minute = m.effort()
+    assert after_a_minute < 0.65 && after_a_minute > 0.45
+    m.asked = 0.0
+    for _ in 0..60000 { m.step(0.01, .{}) }
+    assert m.tired < 0.3
+}
+
+test "a muscle lifts less the faster it goes, and holds more than it lifts" {
+    assert by_speed(0.0) == 1.0 && by_speed(1.0) == 0.0
+    assert by_speed(0.3) < 0.35 && by_speed(0.3) > 0.25
+    assert by_speed(-0.5) > 1.3 && by_speed(-10.0) < 1.41
+    assert by_length(0.0) == 1.0 && by_length(1.0) == 0.5 && by_length(-1.0) == 0.5
+}

@@ -12,6 +12,8 @@ struct Scene {
     /// The thing that the keyboard moves.
     hero: Option<u64> = .None
     figures: Vec<Figure> = []
+    /// Whether the figures begin as bodies, instead of when it is asked.
+    falls: bool = false
     camera: Camera = Camera {}
     /// How far from the middle there are shadows, in meters.
     reach: f32 = 11.0

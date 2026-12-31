@@ -2,7 +2,7 @@
 namespace tranfusion_app
 
 /// `local` goes by the joints of the model, each in the frame of its parent.
-struct Figure { model: Model, place: Pose, local: Vec<Pose> }
+struct Figure { model: Model, place: Pose, local: Vec<Pose>, kilograms: f32 = 70.0 }
 
 fn Figure.at_rest(move model: Model, place: Pose) -> Figure {
     let local: Vec<Pose> = [j.rest for j in model.joints]
@@ -13,11 +13,18 @@ fn Figure.at_rest(move model: Model, place: Pose) -> Figure {
 fn Pose.then(a: Pose, b: Pose) -> Pose { Pose { at: a.at.add(a.turn.apply(b.at)), turn: a.turn.mul(b.turn) } }
 
 /// Where every joint is in the world.
-fn Figure.joints(f: Figure) -> Vec<Pose> {
-    let out = f.local.clone()
-    for i in f.model.order { out[i] = (if f.model.joints[i].parent is .Some(p) { out[p] } else { f.place }).then(f.local[i]) }
+fn Figure.joints(f: Figure) -> Vec<Pose> { f.model.stand(f.place, f.local) }
+
+/// Where every joint is when each one is `local` in its parent, and the first ones in `place`.
+fn Model.stand(m: Model, place: Pose, local: [Pose]) -> Vec<Pose> {
+    let out: Vec<Pose> = []
+    for p in local { out.push(p) }
+    for i in m.order { out[i] = (if m.joints[i].parent is .Some(p) { out[p] } else { place }).then(local[i]) }
     out
 }
+
+/// The same at rest, where the model was made.
+fn Model.at_rest(m: Model) -> Vec<Pose> { m.stand(Pose { at: vec3(0.0, 0.0, 0.0), turn: Turn {} }, [j.rest for j in m.joints]) }
 
 /// What takes each corner at rest to where it is, for each bind.
 fn Figure.palette(f: Figure) -> Vec<Mat4> {
@@ -46,6 +53,8 @@ fn fighters(folder: str) -> Vec<Figure> needs { std.sys.Fs } fails { std.sys.IoE
             let .Some(joint) = f.model.joint(p.bones[i]) else { fail bad("a posture with a bone that the model lacks") }
             f.local[joint] = pose_from(p.local[i])?
         }
+        // Proposed: Budopath does not say what they weigh.
+        f.kilograms = if p.name == "kenji" { 81.0 } else { 63.0 }
         out.push(move f)
     }
     out

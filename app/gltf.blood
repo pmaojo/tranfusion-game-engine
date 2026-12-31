@@ -47,7 +47,7 @@ fn pose_of(at: [f32], turn: [f32]) -> Pose { Pose { at: vec3(at[0], at[1], at[2]
 struct Model {
     joints: Vec<Joint>
     /// The joints, each one after its parent.
-    priv order: Vec<u64>
+    order: Vec<u64>
     binds: Vec<Bind>
     parts: Vec<Part>
     pictures: Vec<Picture>

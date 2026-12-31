@@ -1,9 +1,10 @@
 /// Tranfusion, as a native program:
 ///
 /// - `tranfusion` opens the window, with Kenji and Ren on the tatami.
+/// - `tranfusion fall` opens it with their muscles let go.
 /// - `tranfusion laboratory` opens it with blocks and balls to push.
 /// - `tranfusion shot out.rgba 90` writes the pixels of the scene after 90 steps, 1280 by 720 with 4 bytes each, without a window.
-///   `laboratory` can follow.
+///   `fall` or `laboratory` can follow.
 namespace tranfusion_app
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
@@ -29,7 +30,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
 }
 
 priv fn scene_named(name: Option<str>) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
-    if name is .Some(n) && n == "laboratory" { laboratory() } else { dojo()? }
+    let n = name ?? ""
+    if n == "laboratory" { return laboratory() }
+    let scene = dojo()?
+    scene.falls = n == "fall"
+    scene
 }
 
 priv fn failed(message: str) -> u8 needs { std.sys.Stdio } {

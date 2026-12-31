@@ -3,7 +3,7 @@ namespace tranfusion_app
 
 const PI: f32 = 3.14159265358979
 
-@derive(Copy, Eq) struct Vec3 { x: f32, y: f32, z: f32 }
+@derive(Copy, Eq, std.Show) struct Vec3 { x: f32, y: f32, z: f32 }
 const UP: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
 fn vec3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
@@ -67,6 +67,27 @@ fn Turn.apply(q: Turn, v: Vec3) -> Vec3 {
     let u = vec3(q.x, q.y, q.z)
     let t = u.cross(v).scale(2.0)
     v.add(t.scale(q.w)).add(u.cross(t))
+}
+
+fn Turn.inverse(q: Turn) -> Turn { Turn { x: -q.x, y: -q.y, z: -q.z, w: q.w } }
+
+/// By an angle about an axis of length 1.
+fn Turn.about(axis: Vec3, angle: f32) -> Turn {
+    let (s, c) = (0.5 * angle).sin_cos()
+    Turn { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: c }
+}
+
+/// The axis times the angle, by the short way.
+fn Turn.vector(q: Turn) -> Vec3 {
+    let v = vec3(q.x, q.y, q.z).scale(if q.w < 0.0 { -1.0 } else { 1.0 })
+    let s = v.length()
+    if s < 0.000001 { v.scale(2.0) } else { v.scale(2.0 * s.atan2(q.w.abs()) / s) }
+}
+
+/// The other way around.
+fn Turn.from_vector(v: Vec3) -> Turn {
+    let angle = v.length()
+    if angle < 0.000001 { Turn {} } else { Turn.about(v.scale(1.0 / angle), angle) }
 }
 
 /// Between two turns that are close, by the short way.

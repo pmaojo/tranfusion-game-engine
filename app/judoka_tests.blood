@@ -1,0 +1,144 @@
+namespace tranfusion_app
+
+priv const KILOGRAMS: f32 = 81.0
+
+/// Kenji alone, `height` over a mat if there is one.
+priv struct Trial { world: bbox3d.World, people: Vec<Judoka> }
+
+priv fn trial(gravity: f32, has_mat: bool, height: f32) -> Trial needs { std.sys.Fs } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    let world = bbox3d.World.new(bbox3d.WorldDef { gravity: .{ y: -gravity } })?
+    if has_mat {
+        let mat = world.create_body(bbox3d.BodyDef { position: bbox3d.Pos.new(0.0, -0.5, 0.0) })?
+        let _ = world.create_hull(mat, .{}, bbox3d.Hull.from_box(10.0, 0.5, 10.0))?
+    }
+    let kenji = fighters("app/assets/budopath")?[0].clone()
+    kenji.place.at.y += height
+    let j = Judoka.new(mut world, kenji)?
+    for i in 0..j.bodies.len() {
+        let p = w_position(world, j.bodies[i])?
+        world.set_transform(j.bodies[i], bbox3d.Pos.new(p.x, p.y + height, p.z), world.body_rotation(j.bodies[i])?)?
+    }
+    j.look(world)?
+    j.look(world)?
+    Trial { world: move world, people: [move j] }
+}
+
+priv fn w_position(w: bbox3d.World, id: bbox3d.BodyId) -> Vec3 fails { bbox3d.WorldError } {
+    let p = w.body_position(id)?
+    vec3(p.x, p.y, p.z)
+}
+
+/// Where the mass is, how it moves, and how much it turns about there.
+@derive(Copy) priv struct Whole { at: Vec3, momentum: Vec3, turning: Vec3, energy: f32 }
+
+priv fn whole(t: Trial) -> Whole fails { bbox3d.WorldError } {
+    let (w, j) = (t.world.clone(), t.people[0].clone())
+    let (at, momentum) = (vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, 0.0))
+    for b in j.bodies {
+        let (m, c, v) = (w.body_mass(b)?, w.body_world_center(b)?, w.body_linear_velocity(b)?)
+        at = at.add(vec3(c.x, c.y, c.z).scale(m / j.kilograms))
+        momentum = momentum.add(vec3(v.x, v.y, v.z).scale(m))
+    }
+    let turning = vec3(0.0, 0.0, 0.0)
+    let energy: f32 = 0.0
+    for b in j.bodies {
+        let (m, c, v) = (w.body_mass(b)?, w.body_world_center(b)?, w.body_linear_velocity(b)?)
+        let (q, spin, inertia) = (w.body_rotation(b)?, w.body_angular_velocity(b)?, w.body_local_inertia(b)?)
+        let own = q.inv_rotate(spin)
+        let l = q.rotate(inertia.cx.scale(own.x).add(inertia.cy.scale(own.y)).add(inertia.cz.scale(own.z)))
+        let speed = vec3(v.x, v.y, v.z)
+        turning = turning.add(vec3(l.x, l.y, l.z)).add(vec3(c.x, c.y, c.z).sub(at).cross(speed.scale(m)))
+        energy += 0.5 * m * speed.dot(speed) + 0.5 * (l.x * spin.x + l.y * spin.y + l.z * spin.z) + m * 9.81 * c.y
+    }
+    Whole { at, momentum, turning, energy }
+}
+
+/// How far each axis of a joint is from the middle of its range, which ends at -1 and 1.
+priv fn Judoka.reach(j: Judoka, w: bbox3d.World, i: u64) -> [f32; 3] fails { bbox3d.WorldError } {
+    let s = j.segments[i].clone()
+    let out: [f32; 3] = [0.0; 3]
+    if s.parent is .Some(p) {
+        let angles = s.spread(j.bend(w, i, p)?.1)
+        for k in 0..s.axes.len() { out[k] = angles[k] / s.axes[k].half }
+    }
+    out
+}
+
+/// The worst that any joint has come apart, in meters, and gone past its range, in degrees.
+priv fn strain(t: Trial) -> (f32, f32) fails { bbox3d.WorldError } {
+    let (apart, past): (f32, f32) = (0.0, 0.0)
+    let j = t.people[0].clone()
+    for i in 0..j.segments.len() {
+        if j.joints[i] is .Some(id) { apart = std.num.max(apart, t.world.joint_linear_separation(id)?) }
+        let reach = j.reach(t.world, i)?
+        for k in 0..j.segments[i].axes.len() { past = std.num.max(past, (reach[k].abs() - 1.0) * j.segments[i].axes[k].half * 180.0 / PI) }
+    }
+    (apart, past)
+}
+
+test "a body of 81 kilos has its center where a person does" {
+    provide { std.sys.Host } {
+        let t = trial(9.81, false, 0.0)?
+        let mass: f32 = 0.0
+        for b in t.people[0].bodies { mass += t.world.body_mass(b)? }
+        assert (mass - KILOGRAMS).abs() < 0.01
+        let at = whole(t)?.at
+        assert at.y > 0.75 && at.y < 1.05
+        let (apart, past) = strain(t)?
+        assert apart < 0.001 && past < 0.1
+    }
+}
+
+test "in the air it falls as anything does, whatever its muscles do" {
+    provide { std.sys.Host } {
+        let t = trial(9.81, false, 20.0)?
+        let before = whole(t)?
+        for i in 0..t.people[0].segments.len() { for k in 0u64..3 { t.people[0].muscles[i][k][(i + k) % 2].asked = 0.6 } }
+        for _ in 0..60 { step_with(mut t.world, mut t.people)? }
+        let after = whole(t)?
+        assert (before.at.y - after.at.y - 4.905).abs() < 0.06
+        assert (after.at.x - before.at.x).abs() < 0.01 && (after.at.z - before.at.z).abs() < 0.01
+        assert (after.momentum.y + KILOGRAMS * 9.81).abs() < 1.0
+        // It should be 0. This is what steps of this length lose with every muscle at work: less than 10 degrees a second for the whole body.
+        assert after.turning.length() < 2.0
+    }
+}
+
+test "without muscles it falls on the mat, stays in one piece and comes to rest" {
+    provide { std.sys.Host } {
+        let t = trial(9.81, true, 0.0)?
+        let start = whole(t)?
+        let (apart, past, most): (f32, f32, f32) = (0.0, 0.0, 0.0)
+        for _ in 0..240 {
+            step_with(mut t.world, mut t.people)?
+            let s = strain(t)?
+            apart = std.num.max(apart, s.0)
+            past = std.num.max(past, s.1)
+            most = std.num.max(most, whole(t)?.energy)
+        }
+        let end = whole(t)?
+        assert t.people[0].now[HEAD].at.y < 0.45 && end.at.y < 0.35
+        assert end.momentum.length() / KILOGRAMS < 0.05
+        assert most < start.energy + 2.0
+        assert apart < 0.005 && past < 6.0
+    }
+}
+
+test "an elbow bends when its flexors pull, and its forearm does not outrun muscle" {
+    provide { std.sys.Host } {
+        let t = trial(0.0, false, 0.0)?
+        let elbow: u64 = 5
+        assert t.people[0].segments[elbow].bone == "lowerarm_l"
+        t.people[0].muscles[elbow][0][1].asked = 1.0
+        for _ in 0..30 { step_with(mut t.world, mut t.people)? }
+        assert t.people[0].reach(t.world, elbow)?[0] < -0.95
+        t.people[0].muscles[elbow][0] = [Muscle { asked: 1.0 }, Muscle {}]
+        let ticks: u64 = 0
+        while t.people[0].reach(t.world, elbow)?[0] < 0.6 && ticks < 60 {
+            step_with(mut t.world, mut t.people)?
+            ticks += 1
+        }
+        assert ticks > 4 && ticks < 20
+        assert strain(t)?.1 < 8.0
+    }
+}

@@ -76,6 +76,8 @@ fn play(scene: Scene) needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clo
     surface.configure(device, config)
     let renderer = Renderer.new(Target { width: config.width, height: config.height, format }, device, scene)
     let simulation = Simulation.new(scene.things.clone(), scene.hero)?
+    let figures = scene.figures.clone()
+    if scene.falls { simulation.release(figures)? }
     let camera = scene.camera
     let input = Input {}
     let is_paused = false
@@ -94,7 +96,11 @@ fn play(scene: Scene) needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clo
                     match key {
                         .Escape => return,
                         .Char(80) => is_paused = !is_paused,
-                        .Char(82) => simulation = Simulation.new(scene.things.clone(), scene.hero)?,
+                        .Char(82) => {
+                            simulation = Simulation.new(scene.things.clone(), scene.hero)?
+                            figures = scene.figures.clone()
+                        }
+                        .Char(70) => simulation.release(figures)?,
                         .Char(72) => camera = scene.camera,
                         // One step at a time.
                         .Char(78) => if is_paused { simulation.step(input.wish(camera))? },
@@ -115,12 +121,13 @@ fn play(scene: Scene) needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clo
         last = now
         if !is_paused && simulation.advance(seconds, input.wish(camera))? > 0 { input.jumps = false }
 
+        simulation.show(mut figures)
         let frame = try { surface.get_current_texture(device)? } catch { why => {
             if why is .Lost | .Validation { fail bgpu_window.Error { message: "there is no frame: $why" } }
             if why is .Outdated { surface.configure(device, config) }
             continue
         } }
-        draw(renderer, device.create_view(frame.texture(), .{ format: .Some(format) }), device, camera, simulation, scene.figures)
+        draw(renderer, device.create_view(frame.texture(), .{ format: .Some(format) }), device, camera, simulation, figures)
         frame.present(surface, device)
     }
 }
@@ -136,8 +143,11 @@ fn shot(scene: Scene, steps: u64) -> Vec<u8> needs { Draw, std.sys.Env } fails {
     let t = Target { width: 1280, height: 720, format: .Rgba8UnormSrgb }
     let texture = device.create_texture(size: .{ width: t.width, height: t.height }, format: t.format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
     let simulation = Simulation.new(scene.things.clone(), scene.hero)?
+    let figures = scene.figures.clone()
+    if scene.falls { simulation.release(figures)? }
     for _ in 0..steps { simulation.step(Wish {})? }
-    draw(Renderer.new(t, device, scene), device.create_view(texture), device, scene.camera, simulation, scene.figures)
+    simulation.show(mut figures)
+    draw(Renderer.new(t, device, scene), device.create_view(texture), device, scene.camera, simulation, figures)
 
     let row = t.width * 4
     let pixels = device.create_buffer(size: row.to_u64() * t.height.to_u64(), usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
