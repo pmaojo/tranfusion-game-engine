@@ -1,6 +1,35 @@
 /// Jumping: down, a push against the mat, some time in the air with nothing to hold on to, and the knees that take the landing.
 namespace tranfusion_app
 
+/// The numbers of jumping, which practice finds.
+@derive(Copy, Show) struct Bounce {
+    /// How deep it sinks for each meter that it rises.
+    deep: f32 = 0.266583
+    /// How fast it stops turning before it leaves the mat, each second, and the turn that it would better have then, forward, in m²/s.
+    steadies: f32 = 23.133423
+    pitches: f32 = -0.121579
+    /// How much more than when standing it minds what the mat gives, while it pushes.
+    strict: f32 = 34.538150
+    /// How fast the feet go to their place in the air, each second, and what they matter against the figure.
+    airborne: f32 = 25.875828
+    matters: f32 = 0.748676
+    /// The part of what would stop the body that the feet go ahead of it.
+    leads: f32 = 0.696888
+    /// How much longer than in guard the legs are when they land, in meters.
+    long: f32 = 0.070000
+    /// Cycles per second with which the knees take the landing.
+    soft: f32 = 1.182403
+}
+const BOUNCE_NUMBERS: u64 = 9
+fn Bounce.numbers(b: Bounce) -> [f32; 9] { [b.deep, b.steadies, b.pitches, b.strict, b.airborne, b.matters, b.leads, b.long, b.soft] }
+fn Bounce.from_list(x: Vec<f32>) -> Bounce {
+    let least: [f32; 9] = [0.2, 0.0, -0.3, 1.0, 8.0, 0.05, 0.0, -0.03, 0.6]
+    let most: [f32; 9] = [1.0, 100.0, 0.3, 200.0, 40.0, 4.0, 1.6, 0.07, 2.5]
+    let v: [f32; 9] = [0.0; 9]
+    for i in 0..BOUNCE_NUMBERS { v[i] = std.num.clamp(x[i], least[i], most[i]) }
+    Bounce { deep: v[0], steadies: v[1], pitches: v[2], strict: v[3], airborne: v[4], matters: v[5], leads: v[6], long: v[7], soft: v[8] }
+}
+
 @derive(Copy, Eq) enum Phase { Sinks, Pushes, Flies, Lands }
 
 @derive(Copy) struct Leap {
@@ -16,18 +45,16 @@ namespace tranfusion_app
     low: f32
 }
 
-/// How deep it sinks for each meter that it rises, and at least, in meters.
-priv const DEEP: f32 = 0.45
+/// How deep it sinks, at least and at most, in meters.
 priv const DEEP_LEAST: f32 = 0.09
 priv const DEEP_MOST: f32 = 0.26
-/// Cycles per second with which the knees take the landing, and for how long.
-priv const SOFT: f32 = 1.2
+/// Seconds that the knees take the landing.
 priv const SOFTENS: f32 = 0.45
 /// The most that it pushes or that it takes, in times its weight.
 priv const HARD: f32 = 3.2
 
 fn Judoka.jump(mut j: Judoka, rise: f32, goes: Vec3, sinks: f32, height: f32, floor: f32) {
-    let deep = std.num.clamp(DEEP_LEAST + DEEP * rise, DEEP_LEAST, DEEP_MOST)
+    let deep = std.num.clamp(DEEP_LEAST + j.skill.bounce.deep * rise, DEEP_LEAST, DEEP_MOST)
     j.leap = .Some(Leap { sinks: std.num.max(sinks, 0.12f32), rise, goes, floor, from: height, low: height - deep })
 }
 
@@ -67,7 +94,7 @@ fn Judoka.keep_leaping(mut j: Judoka, s: Sense, dt: f32) {
 }
 
 /// How fast the center has to go faster upwards, against its weight.
-fn Leap.lifts(p: Leap, high: f32, speed: f32, tall: f32, end: f32) -> f32 {
+fn Leap.lifts(p: Leap, high: f32, speed: f32, tall: f32, end: f32, soft: f32) -> f32 {
     if p.phase == .Sinks {
         let t = std.num.min(p.time / p.sinks, 1.0f32)
         let (goal, rate) = (p.from + (p.low - p.from) * ease(t), (p.low - p.from) * 6.0 * t * (1.0 - t) / p.sinks)
@@ -77,7 +104,7 @@ fn Leap.lifts(p: Leap, high: f32, speed: f32, tall: f32, end: f32) -> f32 {
         let v = p.leaves()
         return std.num.clamp((v * v - speed * speed) / (2.0 * std.num.max(end - high, 0.02f32)), 0.0f32, (HARD - 1.0) * GRAVITY)
     }
-    let w = 2.0 * PI * SOFT
+    let w = 2.0 * PI * soft
     std.num.clamp(w * w * (tall - high) - 2.0 * w * speed, -0.7 * GRAVITY, (HARD - 1.0) * GRAVITY)
 }
 
@@ -96,15 +123,12 @@ fn Judoka.lands_with(j: Judoka, s: Sense, foot: u64, velocity: Vec3, tall: f32, 
     let on_front = if j.leads_left { left } else { 1.0 - left }
     // They go ahead of the center, to where they can stop it.
     let from_center = forward.scale(if is_front { 1.0 - on_front } else { -on_front })
-    let goal = s.center[PELVIS].add(from_center).add(flat(s.velocity).scale(LEADS * fall_time(tall))).sub(vec3(0.0, tall, 0.0))
-    let track = AIRBORNE
+    let goal = s.center[PELVIS].add(from_center).add(flat(s.velocity).scale(j.skill.bounce.leads * fall_time(tall))).sub(vec3(0.0, tall, 0.0))
+    let track = j.skill.bounce.airborne
     let moves = goal.sub(j.sole(s, foot)).scale(track * track).add(s.velocity.sub(velocity).scale(2.0 * track)).sub(vec3(0.0, GRAVITY, 0.0))
     let turn = Turn.about(UP, j.dachi.toes(j.facing, j.leads_left, foot))
     (moves, turn.mul(s.turn[foot].inverse()).vector().scale(track * track).sub(s.spin[foot].scale(2.0 * track)))
 }
-/// The part of what would stop the body that the feet go ahead of it.
-priv const LEADS: f32 = 1.0
-priv const AIRBORNE: f32 = 20.0
 
 /// What came of a jump.
 @derive(Copy) struct Jumped {
@@ -176,5 +200,61 @@ fn jump_all() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFi
             let n = std.num.max(whole, 1).to_f32()
             say("${f.kilograms} kg, $name: $whole of $NUDGES stand; soles at least $clear m up, center up to $rose m, $flew s in the air, ${ahead / n} m ahead each, feet $off m off")?
         }
+    }
+}
+
+/// How badly someone jumps with these numbers. The heights change with `done`.
+fn clumsiness(people: [Figure], skill: Skill, done: f32) -> f32 needs { std.sys.Stdio } fails { bbox3d.WorldError, std.sys.IoError } {
+    let sum: f32 = 0.0
+    for f in people {
+        for i in 0u64..8 {
+            let rise = 0.12 + 0.04 * ((i.to_f32() * 1.7 + done * 9.1) % 3.0)
+            let ahead = if i % 2 == 0 { 0.0f32 } else { 0.25 + 0.1 * ((i.to_f32() * 0.9 + done * 7.7) % 2.0) }
+            let waza = Waza { name: "jump", aims: [Aim { part: .Jump, from: 0.0, until: 0.3, much: rise, aside: ahead }] }
+            let o = try_jump(f, waza, 1, skill, 1 + (i + (done * 40.0).to_u64()) % (NUDGES - 1), false)?
+            sum += if o.stands { 1.5 * std.num.min(o.feet_off, 0.6f32) + 1.5 * std.num.min((o.ahead - ahead).abs(), 0.8f32) + 5.0 * std.num.max(0.7 * rise - o.clear, 0.0f32) } else { 4.0 }
+        }
+    }
+    sum
+}
+
+/// Both practise jumping.
+fn learn_to_jump(seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile } {
+    let people = fighters(FIGHTERS)?
+    let middle: Vec<f32> = []
+    for x in (Bounce {}).numbers() { middle.push(x) }
+    let spread: Vec<f32> = [0.1, 12.0, 0.06, 10.0, 5.0, 0.3, 0.3, 0.02, 0.3]
+    let (best, least) = search(middle, spread, seed, rounds, 24, { x: Vec<f32>, done: f32 =>
+        try { clumsiness(people, Skill { bounce: Bounce.from_list(x) }, done)? } catch { bbox3d.WorldError.InvalidInput | bbox3d.WorldError.TooManyShapes | bbox3d.WorldError.StaleId | bbox3d.WorldError.NotStatic | bbox3d.WorldError.WrongJointType | std.sys.IoError { .. } => 1000.0 }
+    })
+    say("$least: ${Bounce.from_list(best)}")?
+}
+
+/// How many land on their feet of both, after each of three light pushes, how far they rise at least, and how far ahead they go on average.
+priv fn landings(name: str) -> (u64, f32, f32) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    let (up, clear, ahead): (u64, f32, f32) = (0, 1.0, 0.0)
+    for f in fighters(FIGHTERS)? {
+        for nudge in [0u64, 2, 5] {
+            let o = try_jump(f, waza_named(name)?, 1, .{}, nudge, false)?
+            if !o.stands { continue }
+            up += 1
+            clear = std.num.min(clear, o.clear)
+            ahead += o.ahead
+        }
+    }
+    (up, clear, ahead / std.num.max(up, 1).to_f32())
+}
+
+test "both jump and land on their feet" {
+    provide { std.sys.Host } {
+        let (up, clear, _) = landings("jump")?
+        assert up == 6 && clear > 0.1
+    }
+}
+test "both jump ahead and land on their feet" {
+    provide { std.sys.Host } {
+        let (up, clear, ahead) = landings("jump-ahead")?
+        assert up >= 5 && clear > 0.1
+        assert ahead > 0.1
     }
 }

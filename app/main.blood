@@ -33,6 +33,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
                 jump_all()?
             } else if what == "jump" {
                 let _ = try_jump(fighters(FIGHTERS)?[std.num.min(number_at(1, "0")?, 1)], waza_named(std.sys.Env.arg(2) ?? "jump")?, 1, .{}, 0, true)?
+            } else if what == "bounce" {
+                learn_to_jump(number_at(1, "1")?, number_at(2, "8")?)?
             } else if what == "learn" {
                 learn(number_at(1, "1")?, number_at(2, "20")?)?
             } else if what == "compare" {

@@ -21,7 +21,7 @@ struct Scene {
     reach: f32 = 11.0
 }
 
-const WAYS: [str; 5] = ["tsugi-ashi", "tsugi-ashi-back", "ayumi-ashi", "tenkan", "tenkai"]
+const WAYS: [str; 7] = ["tsugi-ashi", "tsugi-ashi-back", "ayumi-ashi", "tenkan", "tenkai", "jump", "jump-ahead"]
 /// The stances of the keys from 1 on.
 const KEPT: [str; 9] = ["guard", "zenkutsu", "kokutsu", "kiba", "neko-ashi", "sanchin", "fudo", "hachiji", "moto"]
 

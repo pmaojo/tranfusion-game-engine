@@ -100,7 +100,7 @@ priv fn toughness(people: [Figure], ways: [Waza], skill: Skill, done: f32) -> f3
         }
         for i in 0..ways.len() {
             let p = try_paces(people[who], ways[i], 1, skill, 1 + ((done * 40.0).to_u64() + i) % (NUDGES - 1))?
-            sum += if p.stands { 0.3 * p.seconds + 2.0 * std.num.min(p.feet_off, 0.5f32) + 0.01 * std.num.min(p.hips_off, 60.0f32) } else { 5.0 }
+            sum += if p.stands { 0.3 * p.seconds + 2.0 * std.num.min(p.feet_off, 0.5f32) + 0.01 * std.num.min(p.hips_off, 60.0f32) + 0.02 * std.num.min((p.turned.abs() - ways[i].turns()).abs(), 120.0f32) } else { 5.0 }
         }
     }
     sum
@@ -109,7 +109,7 @@ priv fn toughness(people: [Figure], ways: [Waza], skill: Skill, done: f32) -> f3
 /// Both practise not falling. Says the numbers with which they do it best.
 fn learn_to_hold(seed: u64, rounds: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadFile } {
     let (people, ways): (Vec<Figure>, Vec<Waza>) = (fighters(FIGHTERS)?, [])
-    for name in ["tsugi-ashi", "ayumi-ashi", "tenkan"] { ways.push(waza_named(name)?) }
+    for name in ["tsugi-ashi", "ayumi-ashi", "irimi", "tenkai", "tenkan", "kaiten"] { ways.push(waza_named(name)?) }
     let (middle, spread): (Vec<f32>, Vec<f32>) = ([], [])
     for x in (Skill {}).numbers() {
         middle.push(x)
@@ -130,4 +130,24 @@ priv fn both_skills(x: Vec<f32>) -> Skill {
     let gait: Vec<f32> = []
     for i in 0..GAIT_NUMBERS { gait.push(x[SKILL_NUMBERS + i]) }
     Skill { gait: Gait.from_list(gait), ..Skill.from_list(x) }
+}
+
+/// How many of the pushes with this force one of them takes, from half of the sides.
+priv fn taken(who: u64, force: f32) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, BadFile, bbox3d.WorldError } {
+    let (up, f): (u64, Figure) = (0, fighters(FIGHTERS)?[who].clone())
+    for i in 0..SIDES / 2 { if try_shove(f, .{}, (2 * i).to_f32(), force, 2.5)?.stands { up += 1 } }
+    up
+}
+
+test "a push of 2 N/kg from any side does not throw Kenji" { provide { std.sys.Host } { assert taken(0, 2.0)? == 6 } }
+test "a push of 2 N/kg from any side does not throw Ren" { provide { std.sys.Host } { assert taken(1, 2.0)? == 6 } }
+test "Kenji takes most pushes of 4 N/kg" { provide { std.sys.Host } { assert taken(0, 4.0)? >= 4 } }
+test "Ren takes most pushes of 4 N/kg" { provide { std.sys.Host } { assert taken(1, 4.0)? >= 4 } }
+test "after a push they go back to their guard by themselves" {
+    provide { std.sys.Host } {
+        for f in fighters(FIGHTERS)? {
+            let o = try_shove(f, .{}, 0.0, 3.0, 5.0)?
+            assert o.stands && o.feet_off < 0.2 && o.speed < 0.15
+        }
+    }
 }

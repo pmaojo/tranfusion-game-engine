@@ -26,6 +26,8 @@ struct Doing {
     begun: Vec<bool>
     leads_left: bool
     waited: f32 = 0.0
+    /// How many times a fall has interrupted it.
+    tries: u64 = 0
 }
 
 /// Something that a segment should do: go faster at a point, or turn faster.
@@ -166,6 +168,27 @@ fn Doing.now(d: Doing, part: What) -> Option<Aim> {
     out
 }
 
+/// Degrees that it turns the body.
+fn Waza.turns(z: Waza) -> f32 {
+    let sum: f32 = 0.0
+    for a in z.aims { if a.part == .Face { sum += a.much } }
+    sum.abs()
+}
+
+/// Whether some move of the feet or of the guard has not begun yet.
+fn Doing.is_left(d: Doing) -> bool { d.goes_on() is .Some(_) }
+
+/// When the first of those begins.
+fn Doing.goes_on(d: Doing) -> Option<f32> {
+    let out: Option<f32> = .None
+    for i in 0..d.waza.aims.len() {
+        let a = d.waza.aims[i]
+        if d.begun[i] || a.part == .Jump || (a.part != .FrontFoot && a.part != .RearFoot && a.part != .Face && a.part != .Stance) { continue }
+        if out is .None || (out is .Some(t) && a.from < t) { out = .Some(a.from) }
+    }
+    out
+}
+
 fn Doing.is_over(d: Doing) -> bool {
     let end: f32 = 0.0
     for a in d.waza.aims { end = std.num.max(end, a.until) }
@@ -179,6 +202,7 @@ priv const SETTLES: f32 = 0.45
 fn Judoka.start(mut j: Judoka, w: bbox3d.World, waza: Waza) fails { bbox3d.WorldError } {
     if j.doing is .Some(_) || j.stance is .None || j.rested < SETTLES { return }
     let s = j.sense(w)?
+    j.put_off = .None
     j.doing = .Some(Doing { waza: waza.clone(), origin: s.center[PELVIS], rear_foot: s.turn[if j.leads_left { RIGHT_FOOT } else { LEFT_FOOT }], begun: Vec.filled(waza.aims.len(), false), leads_left: j.leads_left })
 }
 
@@ -282,4 +306,9 @@ test "a waza that cannot be understood says where" {
             assert false
         } catch { BadFile { what } => assert what.contains(says) }
     }
+}
+
+test "a jump says how high and how far" {
+    let z = read_waza("jump", "0.00-0.30  jump 0.20 ahead 0.40")?
+    assert z.aims[0].part == .Jump && z.aims[0].much == 0.2 && z.aims[0].aside == 0.4
 }

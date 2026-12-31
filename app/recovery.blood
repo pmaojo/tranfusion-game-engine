@@ -58,7 +58,12 @@ fn Judoka.recover(mut j: Judoka, s: Sense, truly: Vec3) {
     let (l, r) = (flat(j.sole(s, LEFT_FOOT)), flat(j.sole(s, RIGHT_FOOT)))
     if truly.sub(l.mix(r, 0.5)).length() > 0.6 * l.sub(r).length() + 0.05 { return }
     let forward = if j.leads_left { l.sub(r) } else { r.sub(l) }
-    if forward.sub(j.dachi.forward(j.facing, j.leads_left)).length() < ASTRAY { return }
+    if forward.sub(j.dachi.forward(j.facing, j.leads_left)).length() < ASTRAY {
+        // Where it was, or it goes on with what it left.
+        if j.put_off.clone() is .Some(d) && d.goes_on() is .Some(t) { j.doing = .Some(Doing { time: t, leads_left: j.leads_left, waited: 0.0, ..d }) }
+        j.put_off = .None
+        return
+    }
     // The one that ended in front leads.
     let swaps = j.dachi.ahead > 0.2 && forward.dot(towards(j.facing)) < -0.1
     j.change(0.0, j.leads_left != swaps, 0.6)

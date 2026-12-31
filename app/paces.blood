@@ -45,7 +45,7 @@ fn try_paces(figure: Figure, waza: Waza, times: u64, skill: Skill, nudge: u64) -
             step_with(mut world, mut people)?
             let now = near(yaw_of(people[0].now[PELVIS].turn), hips + turned)
             turned = now - hips
-            if people[0].doing is .Some(_) || people[0].changing is .Some(_) { ticks = i }
+            if people[0].doing is .Some(_) || people[0].changing is .Some(_) || people[0].put_off is .Some(_) { ticks = i }
             if i > ticks + 30 { break }
         }
         if people[0].now[HEAD].at.y < 0.7 * head { break }
@@ -72,6 +72,7 @@ fn walk_all(times: u64, first: u64) needs { std.sys.Fs, std.sys.Stdio } fails { 
         for i in 0..std.num.min(first, FOOTWORK.len()) {
             let name = FOOTWORK[i]
             let (whole, done, feet, hips, seconds): (u64, u64, f32, f32, f32) = (0, 0, 0.0, 0.0, 0.0)
+            let (least, mean): (f32, f32) = (10000.0, 0.0)
             for nudge in 0..NUDGES {
                 let p = try_paces(f, waza_named(name)?, times, .{}, nudge)?
                 done += p.times
@@ -80,8 +81,10 @@ fn walk_all(times: u64, first: u64) needs { std.sys.Fs, std.sys.Stdio } fails { 
                 feet = std.num.max(feet, p.feet_off)
                 hips = std.num.max(hips, p.hips_off)
                 seconds = std.num.max(seconds, p.seconds)
+                mean += p.seconds
+                least = std.num.min(least, p.turned.abs() / times.to_f32())
             }
-            say("  $name: $whole of $NUDGES stand, ${done} of ${times * NUDGES} times; at most ${seconds} s, feet ${feet} m and hips ${hips} off")?
+            say("  $name: $whole of $NUDGES stand, ${done} of ${times * NUDGES} times; ${mean / std.num.max(whole, 1).to_f32()} s and at most ${seconds}, turned at least ${least} each, feet ${feet} m and hips ${hips} off")?
         }
     }
 }

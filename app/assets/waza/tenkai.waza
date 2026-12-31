@@ -1,9 +1,9 @@
 # Half a turn where it stands. The feet come round one after the other, and the one behind ends in front.
-0.00-0.80  stance hachiji
-0.00-0.80  face 90
-0.05-0.40  front foot to guard
-0.45-0.80  rear foot to guard
-0.95-1.75  stance guard
-0.95-1.75  face 90 switches
-1.00-1.35  front foot to guard
-1.40-1.75  rear foot to guard
+0.000-0.560  stance hachiji
+0.000-0.560  face 90
+0.035-0.280  front foot to guard
+0.315-0.560  rear foot to guard
+0.665-1.225  stance guard
+0.665-1.225  face 90 switches
+0.700-0.945  front foot to guard
+0.980-1.225  rear foot to guard

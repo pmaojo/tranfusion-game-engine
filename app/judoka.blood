@@ -26,6 +26,8 @@ struct Judoka {
     step: Option<Step> = .None
     /// What it is doing on purpose.
     doing: Option<Doing> = .None
+    /// What a fall interrupted, to go on with it later.
+    put_off: Option<Doing> = .None
     /// Seconds that it has stood without doing anything.
     rested: f32 = 0.0
     /// Where the rival is, on the ground, and whether the left foot is the nearest to it.
@@ -295,6 +297,7 @@ fn Judoka.let_go(mut j: Judoka) {
     j.doing = .None
     j.changing = .None
     j.leap = .None
+    j.put_off = .None
     for i in 0..j.muscles.len() { for a in 0u64..3 { for g in 0u64..2 { j.muscles[i][a][g].asked = 0.0 } } }
 }
 

@@ -18,34 +18,35 @@ struct Stance {
 /// The numbers of the controller, which practice finds: see `learn`.
 @derive(Copy, std.Show) struct Skill {
     gait: Gait = Gait {}
+    bounce: Bounce = Bounce {}
     /// How hard the center of mass is brought back, and how much of its speed is seen coming.
-    back: f32 = 0.9550
-    ahead: f32 = 1.1337
+    back: f32 = 0.749303
+    ahead: f32 = 1.507168
     /// Cycles per second of the height, the pelvis, the trunk, the arms and the legs around where they should be.
-    height: f32 = 0.6021
-    pelvis: f32 = 2.2850
-    trunk: f32 = 2.4493
-    arms: f32 = 4.2178
-    legs: f32 = 0.4070
+    height: f32 = 0.431254
+    pelvis: f32 = 2.032668
+    trunk: f32 = 1.768674
+    arms: f32 = 4.037974
+    legs: f32 = 0.410837
     /// How much of the swing of the pelvis and of the joints is damped. 1 does not swing.
-    calm: f32 = 1.6998
+    calm: f32 = 1.698271
     /// Effort of every muscle that has nothing to do. It makes joints firm.
-    tone: f32 = 0.0000
+    tone: f32 = 0.004369
     /// The part of each sole that it dares to press with.
-    sole: f32 = 1.0000
+    sole: f32 = 1.000000
     /// It takes a step when it falls this far beyond where it dares to press, in meters.
-    margin: f32 = 0.0481
+    margin: f32 = 0.051822
     /// Seconds that a step to stop a fall lasts, and how high the foot goes.
-    swing: f32 = 0.2662
-    clears: f32 = 0.0400
+    swing: f32 = 0.283011
+    clears: f32 = 0.030808
     /// It lands farther than the body falls, by this.
-    beyond: f32 = 1.3000
+    beyond: f32 = 1.366623
     /// How much it minds that the foot that goes carries weight, when it chooses one, in meters.
-    load: f32 = 0.3000
+    load: f32 = 0.290282
     /// Cycles per second of the height while a foot goes to stop a fall.
-    crouches: f32 = 1.5000
+    crouches: f32 = 1.323535
     /// What that foot matters against the figure.
-    hurries: f32 = 4.0000
+    hurries: f32 = 0.658038
 }
 
 fn Skill.from_list(x: Vec<f32>) -> Skill {
@@ -79,9 +80,8 @@ fn Skill.from_numbers(x: [f32; 17]) -> Skill {
     Skill { back: v[0], ahead: v[1], height: v[2], pelvis: v[3], trunk: v[4], arms: v[5], legs: v[6], calm: v[7], tone: v[8], sole: v[9], margin: v[10], swing: v[11], clears: v[12], crouches: v[13], beyond: v[14], load: v[15], hurries: v[16] }
 }
 
-/// How fast it stops turning before it leaves the mat, each second, and how much more what the mat gives matters then.
-priv const STOPS_WHIRL: f32 = 15.0
-priv const STRICT: f32 = 10.0
+/// How many falls it takes to give up what it was doing.
+priv const PATIENT: u64 = 2
 
 /// Seconds after a jump that it waits for the second foot to come down.
 priv const BOTH: f32 = 0.12
@@ -236,7 +236,8 @@ priv fn Judoka.mind_feet(mut j: Judoka, w: bbox3d.World, s: Sense, falling: Vec3
     // Who is about to lift a foot on purpose does not mind that it is light.
     let is_calm = short <= j.skill.margin * (if j.leans is .Some(_) { 2.0 } else { 1.0 })
     if (is_calm && (!is_up || j.leans is .Some(_))) || s.center[PELVIS].y < 0.5 { return }
-    // It drops what it was doing.
+    // First of all, not to fall. The rest can wait.
+    if j.doing.clone() is .Some(d) && d.is_left() && d.waza.name != "guard" && d.tries < PATIENT { j.put_off = .Some(Doing { tries: d.tries + 1, ..d }) }
     j.doing = .None
     j.catch_fall(s, truly, height, if is_up { .Some(if l.y > r.y { LEFT_FOOT } else { RIGHT_FOOT }) } else { .None })
 }
@@ -309,7 +310,7 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     }
     let rises = std.num.clamp(GRAVITY + lift * lift * (std.num.min(stance.height, limit) - height) - 2.0 * lift * s.velocity.y, 0.3f32 * GRAVITY, 1.8f32 * GRAVITY) 
     if leap is .Some(p) && !is_flying {
-        let lifts = p.lifts(height, s.velocity.y, std.num.min(stance.height, limit), limit - 0.03)
+        let lifts = p.lifts(height, s.velocity.y, std.num.min(stance.height, limit), limit - 0.03, k.bounce.soft)
         rises = GRAVITY + lifts
         if p.phase == .Pushes {
             press = p.presses(s, height, lifts)
@@ -323,8 +324,9 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     let beside = vec3(0.0, 0.0, 0.0)
     j.strict = 1.0
     if leap is .Some(p) && p.phase == .Pushes {
-        beside = UP.cross(j.whirl(w, s)?).scale(-STOPS_WHIRL / up)
-        j.strict = STRICT
+        let better = UP.cross(j.ahead).scale(k.bounce.pitches * j.kilograms)
+        beside = UP.cross(j.whirl(w, s)?.sub(better)).scale(-k.bounce.steadies / up)
+        j.strict = k.bounce.strict
     }
 
     // What the ground gives through each foot. Both push along the line from where they press to the center.
@@ -333,8 +335,8 @@ fn Judoka.balance(mut j: Judoka, w: bbox3d.World, s: Sense, dt: f32) fails { bbo
     for (foot, share, center) in [(LEFT_FOOT, on_left, l), (RIGHT_FOOT, 1.0 - on_left, r)] {
         if j.step is .Some(step) && step.foot == foot { continue }
         if is_flying {
-            let (moves, turns) = j.lands_with(s, foot, ours(w.body_linear_velocity(j.bodies[foot])?), stance.height + 0.03, j.left_share(stance))
-            feet.push(Footing { foot, sole: j.sole(s, foot), force: still, at: center, share: 0.0, moves, turns, is_up: true, matters: 0.5, half: still, turn: s.turn[foot] })
+            let (moves, turns) = j.lands_with(s, foot, ours(w.body_linear_velocity(j.bodies[foot])?), stance.height + k.bounce.long, j.left_share(stance))
+            feet.push(Footing { foot, sole: j.sole(s, foot), force: still, at: center, share: 0.0, moves, turns, is_up: true, matters: k.bounce.matters, half: still, turn: s.turn[foot] })
             continue
         }
         let at = j.under(s, foot, center.add(off_line), k.sole)
